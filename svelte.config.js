@@ -12,6 +12,20 @@ const config = {
     adapter: adapter({
       fallback: "index.html",
     }),
+    // v6 experiment: the interface keeps its @tauri-apps imports; these
+    // modules implement them on the Wails v3 runtime (Go backend).
+    alias: {
+      "@tauri-apps/api/core": "src/lib/native/core.ts",
+      "@tauri-apps/api/event": "src/lib/native/event.ts",
+      "@tauri-apps/api/window": "src/lib/native/window.ts",
+      "@tauri-apps/api/webview": "src/lib/native/webview.ts",
+      "@tauri-apps/api/app": "src/lib/native/app.ts",
+      "@tauri-apps/api/menu": "src/lib/native/menu.ts",
+      "@tauri-apps/plugin-dialog": "src/lib/native/plugin-dialog.ts",
+      "@tauri-apps/plugin-opener": "src/lib/native/plugin-opener.ts",
+      "@tauri-apps/plugin-process": "src/lib/native/plugin-process.ts",
+      "@tauri-apps/plugin-updater": "src/lib/native/plugin-updater.ts",
+    },
   },
 };
 

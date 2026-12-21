@@ -1,0 +1,246 @@
+package backend
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+// Field names mirror AppSettings in src-tauri/src/config.rs (v0.5.4), so a
+// settings.json written by either app reads in the other.
+
+type PeerConfig struct {
+	Name       string `json:"name"`
+	EndpointID string `json:"endpoint_id"`
+	Ticket     string `json:"ticket"`
+}
+
+type VaultConfig struct {
+	ID               string       `json:"id"`
+	Name             string       `json:"name"`
+	Path             string       `json:"path"`
+	SecretKey        string       `json:"secret_key"`
+	PairingToken     string       `json:"pairing_token"`
+	Peers            []PeerConfig `json:"peers"`
+	CollapsedFolders []string     `json:"collapsed_folders"`
+	Missing          bool         `json:"missing,omitempty"`
+}
+
+type AiProviderConfig struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	BaseURL       string `json:"base_url"`
+	APIKey        string `json:"api_key"`
+	SelectedModel string `json:"selected_model"`
+	IsCustom      bool   `json:"is_custom"`
+	HasAPIKey     bool   `json:"has_api_key,omitempty"`
+}
+
+type AiSettings struct {
+	ActiveProviderID string             `json:"active_provider_id"`
+	Providers        []AiProviderConfig `json:"providers"`
+	AutoLinkNotes    bool               `json:"auto_link_notes"`
+}
+
+type WebSearchSourceConfig struct {
+	ID        string `json:"id"`
+	Enabled   bool   `json:"enabled"`
+	APIKey    string `json:"api_key"`
+	HasAPIKey bool   `json:"has_api_key,omitempty"`
+}
+
+type WebSearchSettings struct {
+	Sources      []WebSearchSourceConfig `json:"sources"`
+	SearxngURL   string                  `json:"searxng_url"`
+	OptInApplied bool                    `json:"opt_in_applied"`
+}
+
+type ThemePalettesSettings struct {
+	ActivePaletteID string            `json:"active_palette_id"`
+	CustomPalettes  []json.RawMessage `json:"custom_palettes"`
+}
+
+type ImageUploadSettings struct {
+	Provider            string `json:"provider"`
+	LocalDefaultApplied bool   `json:"local_default_applied"`
+	ImgurClientID       string `json:"imgur_client_id"`
+}
+
+type McpSettings struct {
+	Enabled  bool     `json:"enabled"`
+	VaultIDs []string `json:"vault_ids"`
+	Token    string   `json:"token"`
+}
+
+type AppSettings struct {
+	CredentialStorageVersion uint8                 `json:"credential_storage_version"`
+	CredentialRefs           map[string]string     `json:"credential_refs"`
+	CredentialError          string                `json:"credential_error"`
+	DeviceName               string                `json:"device_name"`
+	Theme                    string                `json:"theme"`
+	ThemePalettes            ThemePalettesSettings `json:"theme_palettes"`
+	ViewMode                 string                `json:"view_mode"`
+	LineWrapping             bool                  `json:"line_wrapping"`
+	LoadRemoteImages         bool                  `json:"load_remote_images"`
+	Language                 string                `json:"language"`
+	ActiveVaultID            *string               `json:"active_vault_id"`
+	Vaults                   []VaultConfig         `json:"vaults"`
+	Ai                       AiSettings            `json:"ai"`
+	WebSearch                WebSearchSettings     `json:"web_search"`
+	ImageUpload              ImageUploadSettings   `json:"image_upload"`
+	HasSeenWelcome           bool                  `json:"has_seen_welcome"`
+	UpdateCheck              bool                  `json:"update_check"`
+	CloseToTray              bool                  `json:"close_to_tray"`
+	ContextMenu              bool                  `json:"context_menu"`
+	SkippedVersion           string                `json:"skipped_version"`
+	Mcp                      McpSettings           `json:"mcp"`
+}
+
+func defaultAi() AiSettings {
+	p := func(id, name, url, model string) AiProviderConfig {
+		return AiProviderConfig{ID: id, Name: name, BaseURL: url, SelectedModel: model}
+	}
+	return AiSettings{
+		ActiveProviderID: "ollama",
+		Providers: []AiProviderConfig{
+			p("ollama", "Ollama (Local)", "http://localhost:11434/v1", "qwen2.5:1.5b"),
+			p("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
+			p("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free"),
+			p("groq", "Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+			p("lmstudio", "LM Studio (Local)", "http://localhost:1234/v1", "local-model"),
+		},
+	}
+}
+
+func defaultWebSearch() WebSearchSettings {
+	ids := []string{"firecrawl", "keenable", "exa", "duckduckgo", "searxng", "brave", "parallel"}
+	sources := make([]WebSearchSourceConfig, 0, len(ids))
+	for _, id := range ids {
+		sources = append(sources, WebSearchSourceConfig{ID: id, Enabled: id == "duckduckgo"})
+	}
+	return WebSearchSettings{Sources: sources, SearxngURL: "https://search.lumy.live/", OptInApplied: true}
+}
+
+func defaultSettings() AppSettings {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "LowNotes Device"
+	}
+	return AppSettings{
+		CredentialRefs: map[string]string{},
+		DeviceName:     host,
+		Theme:          "light",
+		ThemePalettes:  ThemePalettesSettings{ActivePaletteID: "lowbloat", CustomPalettes: []json.RawMessage{}},
+		ViewMode:       "split",
+		LineWrapping:   true,
+		Vaults:         []VaultConfig{},
+		Ai:             defaultAi(),
+		WebSearch:      defaultWebSearch(),
+		ImageUpload:    ImageUploadSettings{Provider: "local", LocalDefaultApplied: true},
+		UpdateCheck:    true,
+		CloseToTray:    true,
+		Mcp:            McpSettings{VaultIDs: []string{}},
+	}
+}
+
+// ConfigDir is LOWNOTES_CONFIG_DIR, or a per-user folder separate from the
+// Rust app's so the experiment never rewrites its settings.
+func ConfigDir() string {
+	if dir := os.Getenv("LOWNOTES_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "lowbloat", "lownotes-v6-go", "config")
+}
+
+func settingsFile() string { return filepath.Join(ConfigDir(), "settings.json") }
+
+func loadSettings() AppSettings {
+	settings := defaultSettings()
+	data, err := os.ReadFile(settingsFile())
+	if err != nil {
+		return settings
+	}
+	// Unmarshal over the defaults: missing fields keep the Rust defaults.
+	if json.Unmarshal(data, &settings) != nil {
+		return defaultSettings()
+	}
+	settings.CredentialError = ""
+	if settings.Vaults == nil {
+		settings.Vaults = []VaultConfig{}
+	}
+	if settings.ThemePalettes.ActivePaletteID == "" {
+		settings.ThemePalettes.ActivePaletteID = "lowbloat"
+	}
+	return settings
+}
+
+func (s *AppSettings) save() error {
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(settingsFile(), data)
+}
+
+func (s *AppSettings) activeVault() *VaultConfig {
+	if s.ActiveVaultID == nil {
+		return nil
+	}
+	for i := range s.Vaults {
+		if s.Vaults[i].ID == *s.ActiveVaultID {
+			return &s.Vaults[i]
+		}
+	}
+	return nil
+}
+
+func (v VaultConfig) forFrontend() VaultConfig {
+	public := v
+	public.SecretKey = ""
+	public.PairingToken = ""
+	public.Peers = append([]PeerConfig{}, v.Peers...)
+	for i := range public.Peers {
+		public.Peers[i].Ticket = ""
+	}
+	if public.CollapsedFolders == nil {
+		public.CollapsedFolders = []string{}
+	}
+	if info, err := os.Stat(v.Path); err != nil || !info.IsDir() {
+		public.Missing = true
+	}
+	return public
+}
+
+// forFrontend is a copy without secrets, like AppSettings::for_frontend.
+func (s AppSettings) forFrontend() AppSettings {
+	public := s
+	public.CredentialRefs = map[string]string{}
+	public.Vaults = make([]VaultConfig, len(s.Vaults))
+	for i, v := range s.Vaults {
+		public.Vaults[i] = v.forFrontend()
+	}
+	public.Ai.Providers = append([]AiProviderConfig{}, s.Ai.Providers...)
+	for i := range public.Ai.Providers {
+		public.Ai.Providers[i].HasAPIKey = public.Ai.Providers[i].APIKey != ""
+		public.Ai.Providers[i].APIKey = ""
+	}
+	public.WebSearch.Sources = append([]WebSearchSourceConfig{}, s.WebSearch.Sources...)
+	for i := range public.WebSearch.Sources {
+		public.WebSearch.Sources[i].HasAPIKey = public.WebSearch.Sources[i].APIKey != ""
+		public.WebSearch.Sources[i].APIKey = ""
+	}
+	public.Mcp.Token = ""
+	return public
+}
+
+func newVaultID() string {
+	buf := make([]byte, 18)
+	_, _ = rand.Read(buf)
+	return base64.RawURLEncoding.EncodeToString(buf)
+}

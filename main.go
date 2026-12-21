@@ -1,0 +1,113 @@
+// LowNotes v6 experiment: Go + Wails v3 backend for the Svelte interface.
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"log"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"lownotes/internal/backend"
+)
+
+//go:embed all:build
+var assets embed.FS
+
+// Bridge is the single bound service: the interface calls
+// main.Bridge.Invoke(command, args) for every command.
+type Bridge struct{ app *backend.App }
+
+func (b *Bridge) Invoke(command string, args json.RawMessage) (any, error) {
+	return b.app.Invoke(command, args)
+}
+
+type host struct {
+	app    *application.App
+	window *application.WebviewWindow
+	shown  sync.Once
+}
+
+func (h *host) Emit(name string, data any) { h.app.Event.Emit(name, data) }
+
+func (h *host) WindowPainted(background string) {
+	if colour, ok := parseHex(background); ok {
+		h.window.SetBackgroundColour(colour)
+	}
+	h.shown.Do(func() {
+		h.window.Show()
+		h.window.Maximise()
+		h.window.Focus()
+	})
+}
+
+func (h *host) PickFolder(title string) (string, error) {
+	return h.app.Dialog.OpenFile().
+		CanChooseDirectories(true).
+		CanChooseFiles(false).
+		CanCreateDirectories(true).
+		SetTitle(title).
+		AttachToWindow(h.window).
+		PromptForSingleSelection()
+}
+
+func (h *host) OpenURL(url string) error { return h.app.Browser.OpenURL(url) }
+
+func (h *host) Quit() { h.app.Quit() }
+
+func (h *host) Relaunch() {
+	if exe, err := os.Executable(); err == nil {
+		_ = exec.Command(exe, os.Args[1:]...).Start()
+	}
+	h.app.Quit()
+}
+
+func parseHex(value string) (application.RGBA, bool) {
+	value = strings.TrimPrefix(strings.TrimSpace(value), "#")
+	if len(value) != 6 {
+		return application.RGBA{}, false
+	}
+	n, err := strconv.ParseUint(value, 16, 32)
+	if err != nil {
+		return application.RGBA{}, false
+	}
+	return application.NewRGB(uint8(n>>16), uint8(n>>8), uint8(n)), true
+}
+
+func main() {
+	h := &host{}
+	bridge := &Bridge{}
+	app := application.New(application.Options{
+		Name:        "LowNotes",
+		Description: "Local-first Markdown notes",
+		Services:    []application.Service{application.NewService(bridge)},
+		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		Windows:     application.WindowsOptions{},
+	})
+	h.app = app
+	bridge.app = backend.New(h)
+
+	// Frameless, maximized and hidden until the themed page asks to be shown.
+	h.window = app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "main",
+		Title:            "LowNotes",
+		Width:            1100,
+		Height:           750,
+		MinWidth:         640,
+		MinHeight:        480,
+		Frameless:        true,
+		Hidden:           true,
+		StartState:       application.WindowStateMaximised,
+		BackgroundColour: application.NewRGB(250, 250, 250),
+		URL:              "/",
+	})
+
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

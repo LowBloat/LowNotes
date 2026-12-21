@@ -1,0 +1,17 @@
+{
+  "fixed": {
+    "file_version": "0.5.4",
+    "product_version": "0.5.4"
+  },
+  "info": {
+    "0409": {
+      "FileVersion": "0.5.4",
+      "ProductVersion": "0.5.4",
+      "CompanyName": "LowBloat",
+      "FileDescription": "LowNotes",
+      "LegalCopyright": "© 2026, LowBloat",
+      "ProductName": "LowNotes",
+      "Comments": "LowNotes v6 experiment (Go + Wails)"
+    }
+  }
+}
