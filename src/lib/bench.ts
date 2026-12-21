@@ -67,7 +67,7 @@ export async function runBenchIfEnabled(paintedAt: number): Promise<void> {
     const notes = items.filter((item) => !item.is_dir).map((item) => item.path);
     report.vault_notes = notes.length;
     report.list_notes = await measure(20, () => listNotes());
-    report.read_note = await measure(300, (i) => readNote(notes[(i * 7919) % notes.length]));
+    report.read_note = await measure(60, (i) => readNote(notes[(i * 7919) % notes.length]));
 
     // Incremental CRDT updates, as the editor sends while typing.
     const target = notes[0];
@@ -75,7 +75,7 @@ export async function runBenchIfEnabled(paintedAt: number): Promise<void> {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, fromBase64(first.crdt_update_base64));
     const text = doc.getText('content');
-    report.crdt_update = await measure(300, async (i) => {
+    report.crdt_update = await measure(150, async (i) => {
       const before = Y.encodeStateVector(doc);
       text.insert(text.length, i % 40 === 39 ? '\n' : 'x');
       const update = Y.encodeStateAsUpdate(doc, before);
@@ -87,7 +87,7 @@ export async function runBenchIfEnabled(paintedAt: number): Promise<void> {
     // Whole-text saves (assistant edits, external replacements).
     const saveTarget = notes[1];
     const base = (await readNote(saveTarget)).content;
-    report.save_note = await measure(100, (i) => saveNote(saveTarget, `${base}\nline ${i}\n`));
+    report.save_note = await measure(50, (i) => saveNote(saveTarget, `${base}\nline ${i}\n`));
 
     const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
     if (memory) report.js_heap_mb = +(memory.usedJSHeapSize / 1048576).toFixed(1);
