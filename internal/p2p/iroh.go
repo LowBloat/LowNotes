@@ -147,7 +147,18 @@ func (t *irohTransport) Dial(ctx context.Context, ticket, alpn string) (Conn, er
 	if err != nil {
 		return nil, err
 	}
-	return irohConn{conn}, nil
+	// Contrary to its documentation, Connect returns before the handshake when
+	// it resumes a session (go-iroh 0.7.0). Until then nothing proves that the
+	// peer is there, or who it is.
+	select {
+	case <-conn.HandshakeComplete():
+		return irohConn{conn}, nil
+	case <-conn.Context().Done():
+		return nil, context.Cause(conn.Context())
+	case <-ctx.Done():
+		_ = conn.CloseWithError(1, "handshake")
+		return nil, ctx.Err()
+	}
 }
 
 func (t *irohTransport) Accept(ctx context.Context) (Attempt, error) {

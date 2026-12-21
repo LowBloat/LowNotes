@@ -1,0 +1,48 @@
+--- a/internal/qng/connection.go
++++ b/internal/qng/connection.go
+@@ -1540,7 +1540,7 @@
+ 
+ 	// Only the client can migrate between paths, so only the server receives packets from different addresses.
+ 	// The path is created before handling the frames, so that the packet can be logged with the path's tuple.
+-	checkPath := c.perspective == protocol.PerspectiveServer && !addrsEqual(p.remoteAddr, c.RemoteAddr())
++	checkPath := pid == protocol.PathIDZero && c.perspective == protocol.PerspectiveServer && !addrsEqual(p.remoteAddr, c.RemoteAddr())
+ 	if checkPath {
+ 		if c.pathManager == nil {
+ 			c.pathManager = newPathManager(
+@@ -2187,6 +2187,10 @@
+ 		// but guard against a packet that races the join.
+ 		if !c.maybeJoinPath(pid) {
+ 			pid = protocol.PathIDZero
++		} else if st := c.multipathOut.paths[pid]; source.IsValid() && st.qntRoute != source {
++			// The peer owns the path's 4-tuple: answers and acknowledgements must
++			// leave for the address its packets come from, not for path 0's.
++			st.qntRoute, st.qntUDPAddr = source, nil
+ 		}
+ 	}
+ 
+@@ -2555,7 +2559,7 @@
+ 	if _, ok := c.multipathOut.paths[pid]; ok {
+ 		return true // already provisioned (we initiated, or a duplicate frame)
+ 	}
+-	if !c.canOpenPath(pid) {
++	if !c.canOpenPath(pid) || c.multipathManager.pathState(pid).abandoned {
+ 		return false
+ 	}
+ 	if err := c.sentPacketHandler.AddPath(pid); err != nil {
+@@ -2681,7 +2685,16 @@
+ 	if err := c.rejectIfMultipathOff("PATH_ABANDON"); err != nil {
+ 		return err
+ 	}
++	first := !c.multipathManager.pathState(frame.PathID).abandoned
+ 	c.multipathManager.handleAbandon(frame.PathID, frame.ErrorCode)
++	if first && frame.PathID != protocol.PathIDZero {
++		if c.multipathOut != nil {
++			delete(c.multipathOut.paths, frame.PathID)
++		}
++		c.sentPacketHandler.RemovePath(frame.PathID)
++		c.receivedPacketHandler.RemovePath(frame.PathID)
++		c.queueControlFrame(&wire.PathAbandonFrame{PathID: frame.PathID})
++	}
+ 	return nil
+ }
+ 

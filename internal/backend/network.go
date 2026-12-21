@@ -62,6 +62,7 @@ func (a *App) restartNetwork() {
 		Token: vault.PairingToken,
 		Peers: vault.Peers,
 		Store: a,
+		Notes: &liveNotes{app: a, root: vault.Path, vaultID: vault.ID},
 		Emit:  a.host.Emit,
 		Bind:  a.bind,
 	}))

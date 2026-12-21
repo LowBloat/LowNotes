@@ -39,6 +39,10 @@ func readState(root, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeStateFile(path, data)
+}
+
+func decodeStateFile(path string, data []byte) ([]byte, error) {
 	if len(data) < 4 {
 		return nil, cmdError("invalid CRDT state header")
 	}
@@ -52,12 +56,15 @@ func readState(root, path string) ([]byte, error) {
 	return data[4+n:], nil
 }
 
-func writeState(root, path string, update []byte) error {
+func encodeStateFile(path string, update []byte) []byte {
 	buf := make([]byte, 4, 4+len(path)+len(update))
 	binary.BigEndian.PutUint32(buf, uint32(len(path)))
 	buf = append(buf, path...)
-	buf = append(buf, update...)
-	return writeAtomic(stateFile(root, path), buf)
+	return append(buf, update...)
+}
+
+func writeState(root, path string, update []byte) error {
+	return writeAtomic(stateFile(root, path), encodeStateFile(path, update))
 }
 
 func textOf(doc *crdt.Doc) string { return doc.GetText(textName).ToString() }
@@ -122,12 +129,11 @@ func (m *crdtManager) ensureDoc(root, path string) (*crdt.Doc, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Nothing recreates a note deleted meanwhile: not a delayed save of the
+	// editor, nor an edit of another device.
 	content, err := readNoteFile(root, path)
 	if err != nil {
-		if exists(target) {
-			return nil, err
-		}
-		content = ""
+		return nil, err
 	}
 	doc := m.docs[target]
 	if doc == nil {
@@ -152,7 +158,7 @@ func (m *crdtManager) ensureDoc(root, path string) (*crdt.Doc, error) {
 		}
 		m.docs[target] = doc
 	}
-	if textOf(doc) != content && exists(target) {
+	if textOf(doc) != content {
 		// An external editor changed the Markdown: record it as a replacement.
 		replaceText(doc, content)
 		if err := writeState(root, path, doc.EncodeStateAsUpdate()); err != nil {
@@ -185,7 +191,7 @@ func (m *crdtManager) state(root, path string) ([]byte, error) {
 	return doc.EncodeStateAsUpdate(), nil
 }
 
-// applyUpdate merges an editor update; returns the full state when it changed the text.
+// applyUpdate merges an update; returns the full state when it added anything.
 func (m *crdtManager) applyUpdate(root, path string, update []byte) ([]byte, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -205,7 +211,13 @@ func (m *crdtManager) applyUpdate(root, path string, update []byte) ([]byte, boo
 			return nil, false, nil
 		}
 		// History grew without a visible change; keep the state durable.
-		return nil, false, writeState(root, path, doc.EncodeStateAsUpdate())
+		state := doc.EncodeStateAsUpdate()
+		return state, true, writeState(root, path, state)
+	}
+	if len(textOf(doc)) > maxNoteBytes {
+		target, _ := safeJoin(root, path)
+		delete(m.docs, target) // the files still have the previous version
+		return nil, false, cmdError("errors.noteTooLarge")
 	}
 	if err := persist(root, path, doc); err != nil {
 		target, _ := safeJoin(root, path)
@@ -218,9 +230,6 @@ func (m *crdtManager) applyUpdate(root, path string, update []byte) ([]byte, boo
 func (m *crdtManager) replaceNote(root, path, content string) ([]byte, bool, error) {
 	if len(content) > maxNoteBytes {
 		return nil, false, cmdError("errors.noteTooLarge")
-	}
-	if _, err := readNoteFile(root, path); err != nil {
-		return nil, false, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -241,9 +250,15 @@ func (m *crdtManager) replaceNote(root, path, content string) ([]byte, bool, err
 
 // forget drops cached documents at or under a vault path.
 func (m *crdtManager) forget(root, path string) {
+	_ = m.exclusive(root, path, func() error { return nil })
+}
+
+// exclusive forgets a path and moves or removes it while no edit, local or from
+// another device, can write there.
+func (m *crdtManager) exclusive(root, path string, change func() error) error {
 	target, err := safeJoin(root, path)
 	if err != nil {
-		return
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -252,10 +267,11 @@ func (m *crdtManager) forget(root, path string) {
 			delete(m.docs, key)
 		}
 	}
+	return change()
 }
 
 // moveStates re-keys the state files of notes moved from oldPath to newPath.
-func (m *crdtManager) moveStates(root, oldPath, newPath string) {
+func moveStates(root, oldPath, newPath string) {
 	for _, moved := range markdownUnder(root, newPath) {
 		previous := oldPath + strings.TrimPrefix(moved, newPath)
 		if state, err := readState(root, previous); err == nil {

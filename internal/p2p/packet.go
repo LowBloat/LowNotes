@@ -23,6 +23,7 @@ const (
 	ErrPairRejected    = Error("errors.pairRejected")
 	ErrPairTimeout     = Error("errors.pairTimeout")
 	ErrPacketTooLarge  = Error("errors.packetReceivedTooLarge")
+	errSendTooLarge    = Error("errors.packetTooLarge")
 	ErrUnavailable     = Error("errors.networkUnavailable")
 )
 
@@ -85,7 +86,7 @@ func sendPacket(w io.Writer, kind string, body any) error {
 		return err
 	}
 	if len(data) > maxPacketBytes {
-		return Error("errors.packetTooLarge")
+		return errSendTooLarge
 	}
 	framed := binary.BigEndian.AppendUint32(make([]byte, 0, len(data)+4), uint32(len(data)))
 	_, err = w.Write(append(framed, data...))

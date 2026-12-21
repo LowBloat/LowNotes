@@ -14,12 +14,15 @@ const (
 	alpnPair = "lownotes/sync/2"
 
 	pairAnswerTimeout = 120 * time.Second
-	dialTimeout       = 30 * time.Second
+
 	// How long the side that answered waits for its answer to arrive.
 	lingerTimeout = 5 * time.Second
 	// Unknown devices share this many connections.
 	maxPendingUnauthenticated = 16
 )
+
+// dialTimeout covers a slow relay. Tests shorten it.
+var dialTimeout = 30 * time.Second
 
 // Identity is what this device shows to others for one vault.
 type Identity struct {
@@ -44,6 +47,7 @@ type Options struct {
 	Token    string
 	Peers    []Peer
 	Store    Store
+	Notes    Notes
 	// Emit sends an interface event.
 	Emit func(name string, payload any)
 	Bind BindFunc
@@ -56,12 +60,14 @@ type PairInfo struct {
 
 // Event is the payload of every p2p:* interface event.
 type Event struct {
-	Type       string `json:"type"`
-	PairCode   string `json:"pair_code,omitempty"`
-	EndpointID string `json:"endpoint_id,omitempty"`
-	RequestID  string `json:"request_id,omitempty"`
-	Peer       any    `json:"peer,omitempty"`
-	Message    string `json:"message,omitempty"`
+	Type       string  `json:"type"`
+	PairCode   string  `json:"pair_code,omitempty"`
+	EndpointID string  `json:"endpoint_id,omitempty"`
+	RequestID  string  `json:"request_id,omitempty"`
+	Peer       any     `json:"peer,omitempty"`
+	Message    string  `json:"message,omitempty"`
+	NotePath   string  `json:"note_path,omitempty"`
+	Update     Numbers `json:"update,omitempty"`
 }
 
 // Service is the network of the active vault, from Start to Stop.
@@ -79,6 +85,7 @@ type Service struct {
 	info      *PairInfo
 	answers   map[string]chan bool // by requesting endpoint
 	dialing   map[string]bool
+	links     map[string]*link // live editing, by peer
 }
 
 // Start returns at once; the endpoint binds in the background.
@@ -89,6 +96,7 @@ func Start(options Options) *Service {
 		slots: make(chan struct{}, maxPendingUnauthenticated),
 		token: options.Token, peers: slices.Clone(options.Peers),
 		answers: map[string]chan bool{}, dialing: map[string]bool{},
+		links: map[string]*link{},
 	}
 	s.running.Add(1)
 	go s.run()
@@ -153,6 +161,12 @@ func (s *Service) SetPeers(peers []Peer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.peers = slices.Clone(peers)
+	for id, l := range s.links {
+		if !s.isPeerLocked(id) {
+			l.stop()
+			delete(s.links, id)
+		}
+	}
 }
 
 // SetToken publishes a new pair code; codes with the old token stop working.
@@ -290,15 +304,22 @@ func (s *Service) serve(attempt Attempt) error {
 		conn.Close(1, "packet")
 		return err
 	}
-	if packet.Kind != "PairRequest" {
-		if !known {
-			conn.Close(1, "unauthorized")
-			return Error("errors.unauthorizedDevice")
-		}
-		conn.Close(1, "unsupported")
-		return errors.New("sync is not implemented yet: " + packet.Kind)
+	if !known && packet.Kind != "PairRequest" {
+		conn.Close(1, "unauthorized")
+		return Error("errors.unauthorizedDevice")
 	}
-	return s.answerPair(conn, stream, packet, known)
+	switch packet.Kind {
+	case "PairRequest":
+		return s.answerPair(conn, stream, packet, known)
+	case "CrdtUpdate", "Awareness":
+		return s.receiveLive(conn, stream, packet)
+	case "Request":
+		return s.answerState(conn, stream, packet)
+	case "Manifest":
+		return s.checkManifest(conn, stream, packet)
+	}
+	conn.Close(1, "unsupported")
+	return errors.New("sync is not implemented yet: " + packet.Kind)
 }
 
 func (s *Service) answerPair(conn Conn, stream Stream, packet Packet, known bool) error {
@@ -339,14 +360,18 @@ func (s *Service) answerPair(conn Conn, stream Stream, packet Packet, known bool
 			s.rotateToken()
 		}
 	}
-	// Closing drops what is still in flight; the peer closes when it is done.
+	s.linger(conn)
+	conn.Close(0, "pair complete")
+	return nil
+}
+
+// linger waits for the peer to close: closing first drops what is in flight.
+func (s *Service) linger(conn Conn) {
 	select {
 	case <-conn.Done():
 	case <-time.After(lingerTimeout):
 	case <-s.ctx.Done():
 	}
-	conn.Close(0, "pair complete")
-	return nil
 }
 
 // ask shows the request to the user and waits for the answer.
@@ -434,6 +459,10 @@ func (s *Service) self(transport Transport) Peer {
 func (s *Service) isPeer(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.isPeerLocked(id)
+}
+
+func (s *Service) isPeerLocked(id string) bool {
 	return slices.ContainsFunc(s.peers, func(p Peer) bool { return p.EndpointID == id })
 }
 

@@ -39,21 +39,6 @@ func New(host Host) *App {
 	return &App{settings: loadSettings(), crdt: newCrdtManager(), host: host}
 }
 
-// bytesJSON serializes like a Rust Vec<u8>: an array of numbers.
-type bytesJSON []byte
-
-func (b bytesJSON) MarshalJSON() ([]byte, error) {
-	out := make([]byte, 0, len(b)*4+2)
-	out = append(out, '[')
-	for i, v := range b {
-		if i > 0 {
-			out = append(out, ',')
-		}
-		out = strconv.AppendUint(out, uint64(v), 10)
-	}
-	return append(out, ']'), nil
-}
-
 type initialState struct {
 	Settings    AppSettings   `json:"settings"`
 	ActiveVault *VaultConfig  `json:"active_vault"`
@@ -111,6 +96,17 @@ func (a *App) activeRoot() (string, error) {
 	return vault.Path, nil
 }
 
+// activeVault returns the folder and id of the open vault.
+func (a *App) activeVault() (root, id string, err error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	vault := a.settings.activeVault()
+	if vault == nil {
+		return "", "", cmdError("errors.noActiveVault")
+	}
+	return vault.Path, vault.ID, nil
+}
+
 func (a *App) initialState() (any, error) {
 	a.mu.RLock()
 	settings := a.settings.forFrontend()
@@ -164,9 +160,9 @@ func openInFileManager(args ...string) error {
 	return exec.Command("explorer", args...).Start()
 }
 
-func (a *App) emitCrdt(path string, state []byte) {
+func (a *App) emitCrdt(vaultID, path string, state []byte) {
 	a.host.Emit("p2p:crdt-update", map[string]any{
-		"type": "RemoteCrdtUpdate", "note_path": path, "update": bytesJSON(state),
+		"type": "RemoteCrdtUpdate", "vault_id": vaultID, "note_path": path, "update": p2p.Numbers(state),
 	})
 }
 
@@ -367,13 +363,14 @@ func init() {
 			}, nil
 		}),
 		"save_note": cmd(func(a *App, args struct{ Path, Content string }) (any, error) {
-			root, err := a.activeRoot()
+			root, vaultID, err := a.activeVault()
 			if err != nil {
 				return nil, err
 			}
 			state, changed, err := a.crdt.replaceNote(root, args.Path, args.Content)
 			if err == nil && changed {
-				a.emitCrdt(args.Path, state)
+				a.emitCrdt(vaultID, args.Path, state)
+				a.broadcastNote(vaultID, args.Path)
 			}
 			return nil, err
 		}),
@@ -386,24 +383,17 @@ func init() {
 			if err != nil {
 				return nil, cmdError("errors.invalidBase64")
 			}
-			a.mu.RLock()
-			vault := a.settings.activeVault()
-			var root, id string
-			if vault != nil {
-				root, id = vault.Path, vault.ID
-			}
-			a.mu.RUnlock()
-			if vault == nil {
-				return nil, cmdError("errors.noActiveVault")
+			root, id, err := a.activeVault()
+			if err != nil {
+				return nil, err
 			}
 			if args.VaultID != nil && *args.VaultID != "" && *args.VaultID != id {
 				return nil, cmdError("ai.vaultChanged")
 			}
-			// A delayed save from a closed or deleted note must not recreate it.
-			if _, err := readNoteFile(root, args.NotePath); err != nil {
-				return nil, err
+			_, changed, err := a.crdt.applyUpdate(root, args.NotePath, update)
+			if err == nil && changed {
+				a.broadcastNote(id, args.NotePath)
 			}
-			_, _, err = a.crdt.applyUpdate(root, args.NotePath, update)
 			return nil, err
 		}),
 		"create_note": cmd(func(a *App, args struct {
@@ -467,23 +457,23 @@ func init() {
 			if _, err := os.Lstat(to); err == nil && !sameFile(from, to) {
 				return nil, cmdError("errors.targetExists")
 			}
-			a.crdt.forget(root, args.OldPath)
-			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-				return nil, err
-			}
-			if err := renamePath(from, to); err != nil {
-				return nil, err
-			}
-			a.crdt.moveStates(root, cleanRel(args.OldPath), cleanRel(args.NewPath))
-			return nil, nil
+			return nil, a.crdt.exclusive(root, args.OldPath, func() error {
+				if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+					return err
+				}
+				if err := renamePath(from, to); err != nil {
+					return err
+				}
+				moveStates(root, cleanRel(args.OldPath), cleanRel(args.NewPath))
+				return nil
+			})
 		}),
 		"delete_item": cmd(func(a *App, args struct{ Path string }) (any, error) {
 			root, err := a.activeRoot()
 			if err != nil {
 				return nil, err
 			}
-			a.crdt.forget(root, args.Path)
-			return nil, trashItem(root, args.Path)
+			return nil, a.crdt.exclusive(root, args.Path, func() error { return trashItem(root, args.Path) })
 		}),
 		"undo_last_delete": cmd(func(a *App, _ struct{}) (any, error) {
 			root, err := a.activeRoot()
@@ -589,8 +579,13 @@ func init() {
 		}),
 		"check_external_update": value(nil),
 		// P2P. Synchronization itself is not ported yet, only pairing.
-		"network_get_pair_info":       cmd(func(a *App, _ struct{}) (any, error) { return a.waitPairInfo(), nil }),
-		"network_broadcast_awareness": ok,
+		"network_get_pair_info": cmd(func(a *App, _ struct{}) (any, error) { return a.waitPairInfo(), nil }),
+		"network_broadcast_awareness": cmd(func(a *App, args struct {
+			NotePath string
+			Update   p2p.Numbers
+		}) (any, error) {
+			return a.service(func(s *p2p.Service) error { s.BroadcastPresence(args.NotePath, args.Update); return nil })
+		}),
 		"network_sync_now": cmd(func(a *App, _ struct{}) (any, error) {
 			return a.service(func(*p2p.Service) error { return cmdError("not ported") })
 		}),

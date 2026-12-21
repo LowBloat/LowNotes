@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"log"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -35,6 +36,9 @@ func (h *host) Relaunch()                         {}
 func main() {
 	if os.Getenv("LOWNOTES_CONFIG_DIR") == "" {
 		log.Fatal("set LOWNOTES_CONFIG_DIR to a test folder")
+	}
+	if os.Getenv("LOWNOTES_DEBUG") != "" {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
 	h := &host{}
 	app := backend.New(h)

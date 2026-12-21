@@ -44,6 +44,8 @@ type Stream interface {
 	io.ReadWriter
 	// CloseWrite tells the peer that nothing else follows.
 	CloseWrite() error
+	// CancelRead stops receiving; a stream is freed once both halves ended.
+	CancelRead(code uint64)
 	SetReadDeadline(t time.Time) error
 	SetWriteDeadline(t time.Time) error
 }

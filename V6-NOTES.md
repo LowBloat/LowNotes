@@ -82,15 +82,53 @@ and start `bin/LowNotes.exe`. Without `LOWNOTES_CONFIG_DIR` the settings live in
 - Verified with `../spikes/pairing-interop`: `run.ts` pairs the real v0.5.4 app with this backend in both
   directions, and opens a copy of its settings with the same identity; `gui.ts` accepts a request in
   the real window. `cmd/headless` is the backend without a window, used by both.
-- Synchronization is refused: a paired v0.5 device sees a failed sync until phase 2 and 3.
 - `bin/LowNotes.exe` is now 34,534,400 bytes (+5.6 MB).
-- Not verified: two networks behind NAT, macOS and Linux at run time (they only type-check).
+- Two networks behind NAT: pairing worked in a manual test. macOS and Linux only type-check.
 - Damaged `settings.json` still falls back to defaults, which loses the vault identity. The Rust app
   recovers it from a backup; port that before using real vaults.
 
+## P2P phase 2: live editing (2026-12-21)
+
+- `internal/p2p/live.go` sends and receives `CrdtUpdate` and `Awareness`; `internal/backend/live.go`
+  applies them to the vault. Only ALPN `lownotes/sync/2` is announced, so v0.5.4 falls back to it.
+- **A note is edited live only when both devices are proven to share its CRDT history.** Two unrelated
+  notes with the same name are never mixed, and a note missing on one side is never created. Start
+  from a copy of the vault folder, `.lownotes` included.
+- New, deleted and renamed notes, folders and attachments do not sync (phase 3). v0.5 therefore shows
+  its periodic sync with v6 as failed; live editing works regardless.
+- Delivery is confirmed by the peer closing the stream; an unconfirmed edit is sent again on a new
+  connection.
+- After a restart of v6, its first edit waits for that proof: 35 s in most runs, 95 s once. An edit
+  arriving from v0.5 unlocks it at once.
+- Verified with `../spikes/pairing-interop` against the real v0.5.4 app: `live.ts` (12 checks),
+  `gui-live.ts` (typing in both windows), `stall.ts` (150 edits while the network path changes),
+  `run.ts` (pairing). `../spikes/crdt-interop` merged 19,968 concurrent edits with yjs, yrs and ygo and
+  got the same text in all three. v0.5.4 allows one instance: run these one at a time.
+
+### Patched go-iroh
+
+`third_party/go-iroh` is go-iroh v0.7.0 reduced to the packages the app uses, with
+`third_party/go-iroh.patch` applied (`replace` in `go.mod`). Without the patch, v0.5's edits stopped
+arriving in about half of the connections v0.5 opened. For QUIC multipath connections opened by a
+Rust peer, the original:
+
+1. moved path 0 to another address when a packet of a different path arrived;
+2. answered on a new path through path 0's address, so the Rust side never validated the path;
+3. recorded `PATH_ABANDON` but kept using the path.
+
+`../spikes/iroh-interop/drip.sh` reproduces it: 24 of 24 connections complete with the patch, 5 of 10
+without it in the same run. When upgrading go-iroh, run it before dropping the patch.
+
+Remaining limit: on connections opened by v0.5, v6 still answers through the relay after the peer goes
+direct (about 300 ms per answer here). Edits from v6 use its own connection, which does go direct. This
+matters for the file transfers of phase 3.
+
+go-iroh's `Connect` also returns before the handshake when resuming a session, reporting success for a
+peer that is gone; `iroh.go` waits for the handshake itself.
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): P2P synchronization (pairing works, see below), catalog identities and structural recovery, note
+- Out of scope per the spec (stubbed): P2P file synchronization (pairing and live editing work, see above), catalog identities and structural recovery, note
   transactions, history/retention, MCP, updater, SQLite image store and local
   images (`convertFileSrc` points at an unserved path), AI/RAG/web search, export, "Open with",
   tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.

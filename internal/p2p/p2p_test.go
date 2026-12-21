@@ -17,6 +17,7 @@ type device struct {
 	*Service
 	mu     sync.Mutex
 	saved  []Peer
+	notes  *memoryNotes
 	events chan Event
 }
 
@@ -40,10 +41,16 @@ func newDevice(t *testing.T, name string) *device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &device{events: make(chan Event, 64)}
+	identity := Identity{DeviceName: name, SecretKey: secret, VaultID: name, VaultName: name}
+	return startDevice(t, identity, &memoryNotes{notes: map[string]string{}})
+}
+
+func startDevice(t *testing.T, identity Identity, notes *memoryNotes) *device {
+	t.Helper()
+	d := &device{events: make(chan Event, 1024), notes: notes}
 	d.Service = Start(Options{
-		Identity: Identity{DeviceName: name, SecretKey: secret, VaultID: name, VaultName: name},
-		Token:    NewPairingToken(), Store: d, Bind: BindLoopback,
+		Identity: identity,
+		Token:    NewPairingToken(), Store: d, Notes: d.notes, Bind: BindLoopback,
 		Emit: func(_ string, payload any) { d.events <- payload.(Event) },
 	})
 	t.Cleanup(d.Stop)
