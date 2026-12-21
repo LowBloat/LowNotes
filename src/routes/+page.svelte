@@ -32,6 +32,7 @@
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { exit } from '@tauri-apps/plugin-process';
   import { setTrayLanguage, windowPainted } from '$lib/api';
+  import { runBenchIfEnabled } from '$lib/bench';
   import { resolveNoteLink } from '$lib/note-links';
   import { DEFAULT_PALETTE_ID, applyTheme } from '$lib/themes';
   import Sidebar from '$lib/components/Sidebar.svelte';
@@ -397,6 +398,7 @@
     await loadInitialData();
     await tick();
     syncWindowBackground();
+    void runBenchIfEnabled(performance.now());
     acceptsOpenRequests = true;
     await handleOpenRequest();
     updates.start();

@@ -666,6 +666,12 @@ impl AppSettings {
     }
 
     pub fn config_file() -> anyhow::Result<PathBuf> {
+        // v6 benchmark: keeps benchmark runs away from the real settings.
+        if let Some(dir) = std::env::var_os("LOWNOTES_CONFIG_DIR") {
+            let dir = PathBuf::from(dir);
+            fs::create_dir_all(&dir)?;
+            return Ok(dir.join("settings.json"));
+        }
         let dirs = ProjectDirs::from("dev", "lowbloat", "lownotes").context("errors.configDir")?;
         let dir = dirs.config_dir();
         fs::create_dir_all(dir)?;

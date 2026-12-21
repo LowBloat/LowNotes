@@ -141,6 +141,27 @@ fn window_painted(background: String, app: tauri::AppHandle) {
     show_main_window_first_time(&app);
 }
 
+/// v6 benchmark: enabled when LOWNOTES_BENCH_OUT names the report file.
+#[tauri::command]
+fn bench_config() -> Option<serde_json::Value> {
+    std::env::var_os("LOWNOTES_BENCH_OUT")?;
+    let delay_ms = std::env::var("LOWNOTES_BENCH_DELAY_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(1500);
+    Some(serde_json::json!({ "runtime": "tauri", "delay_ms": delay_ms }))
+}
+
+#[tauri::command]
+fn bench_report(report: String) -> Result<(), String> {
+    let path = std::env::var_os("LOWNOTES_BENCH_OUT").ok_or("bench disabled")?;
+    std::fs::write(path, report).map_err(|error| error.to_string())
+}
+
+pub(crate) fn network_disabled() -> bool {
+    std::env::var_os("LOWNOTES_NO_NETWORK").is_some()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
@@ -244,7 +265,10 @@ pub fn run() {
                     identity_unsaved = true;
                 }
             }
-            if let Some(vault) = s.active_vault().filter(|_| !identity_unsaved) {
+            if let Some(vault) = s
+                .active_vault()
+                .filter(|_| !identity_unsaved && !network_disabled())
+            {
                 if let Ok(secret) = vault.secret_key() {
                     let identity = NetworkIdentity {
                         device_name: s.device_name.clone(),
@@ -323,6 +347,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_tray_language,
             window_painted,
+            bench_config,
+            bench_report,
             commands::take_recovery_notices,
             commands::retry_credentials,
             history_commands::history_list,

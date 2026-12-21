@@ -1404,6 +1404,9 @@ fn restart_network_service(
     if let Some(previous) = previous {
         previous.shutdown(std::time::Duration::from_secs(5));
     }
+    if crate::network_disabled() {
+        return Ok(());
+    }
     if vault_clone.credentials_locked {
         return Ok(());
     }
