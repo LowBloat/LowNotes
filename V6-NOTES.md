@@ -21,8 +21,8 @@ Go backend implements the spec's "core slice".
   single `Invoke(command, args)` method, and the host actions (events, show window, folder picker,
   open URL, quit, relaunch).
 - `internal/backend/`: commands (`commands.go`), settings with the Rust field names (`settings.go`),
-  vault listing/create/rename/trash (`vault.go`), Yjs documents and state files (`crdt.go`), atomic
-  writes and path safety (`storage.go`), wikilinks and `links.json` (`links.go`), tests.
+  vault listing (`vault.go`), Yjs documents and state files (`crdt.go`), atomic writes and path safety
+  (`storage.go`), wikilinks (`links.go`), and the files listed under phase 3.
 - `src/lib/native/`: the `@tauri-apps/*` modules the interface imports, mapped in `svelte.config.js`
   `kit.alias` (that sets the Vite alias and the TypeScript paths). Calls go through
   `Call.ByName('main.Bridge.Invoke', cmd, args)`; errors reject with the plain message string.
@@ -42,7 +42,7 @@ Prepend Go to PATH in a fresh shell if needed: `C:\Program Files\Go\bin` and `%U
 | Backend-only release build | `wails3 task backend` | `bin/LowNotes.exe` |
 | Installer | `wails3 task package` | `bin/LowNotes-amd64-installer.exe` — needs `makensis` (see below) |
 | Dev mode | `wails3 task dev` (Vite on :1420 with HMR, Go rebuilt on `*.go` changes) | `bin/LowNotes-dev.exe` |
-| Go tests | `go test ./internal/...` | |
+| Go tests | `go test -count=1 ./...` | |
 | Frontend checks | `bun run check`, `bun test` | |
 
 Bench run: set `LOWNOTES_CONFIG_DIR`, `LOWNOTES_BENCH_OUT` (and optionally `LOWNOTES_BENCH_DELAY_MS`)
@@ -82,24 +82,18 @@ and start `bin/LowNotes.exe`. Without `LOWNOTES_CONFIG_DIR` the settings live in
 - Verified with `../spikes/pairing-interop`: `run.ts` pairs the real v0.5.4 app with this backend in both
   directions, and opens a copy of its settings with the same identity; `gui.ts` accepts a request in
   the real window. `cmd/headless` is the backend without a window, used by both.
-- `bin/LowNotes.exe` is now 34,534,400 bytes (+5.6 MB).
+- `bin/LowNotes.exe` is now 35,030,016 bytes (phase 3 included), 28,925,952 before P2P.
 - Two networks behind NAT: pairing worked in a manual test. macOS and Linux only type-check.
 - Damaged `settings.json` still falls back to defaults, which loses the vault identity. The Rust app
   recovers it from a backup; port that before using real vaults.
 
 ## P2P phase 2: live editing (2026-12-21)
 
-- `internal/p2p/live.go` sends and receives `CrdtUpdate` and `Awareness`; `internal/backend/live.go`
-  applies them to the vault. Only ALPN `lownotes/sync/2` is announced, so v0.5.4 falls back to it.
-- **A note is edited live only when both devices are proven to share its CRDT history.** Two unrelated
-  notes with the same name are never mixed, and a note missing on one side is never created. Start
-  from a copy of the vault folder, `.lownotes` included.
-- New, deleted and renamed notes, folders and attachments do not sync (phase 3). v0.5 therefore shows
-  its periodic sync with v6 as failed; live editing works regardless.
-- Delivery is confirmed by the peer closing the stream; an unconfirmed edit is sent again on a new
-  connection.
-- After a restart of v6, its first edit waits for that proof: 35 s in most runs, 95 s once. An edit
-  arriving from v0.5 unlocks it at once.
+- `internal/p2p/live.go` sends and receives `IdentifiedCrdt` and `Awareness`; `internal/backend/live.go`
+  applies them to the vault.
+- Nothing live is sent or accepted before a synchronization with the device since it was last lost.
+- Delivery is confirmed by the peer closing the stream; an unconfirmed edit leads to a new
+  synchronization.
 - Verified with `../spikes/pairing-interop` against the real v0.5.4 app: `live.ts` (12 checks),
   `gui-live.ts` (typing in both windows), `stall.ts` (150 edits while the network path changes),
   `run.ts` (pairing). `../spikes/crdt-interop` merged 19,968 concurrent edits with yjs, yrs and ygo and
@@ -120,16 +114,69 @@ Rust peer, the original:
 without it in the same run. When upgrading go-iroh, run it before dropping the patch.
 
 Remaining limit: on connections opened by v0.5, v6 still answers through the relay after the peer goes
-direct (about 300 ms per answer here). Edits from v6 use its own connection, which does go direct. This
-matters for the file transfers of phase 3.
+direct (about 300 ms per answer here). Edits from v6 use its own connection, which does go direct.
 
-go-iroh's `Connect` also returns before the handshake when resuming a session, reporting success for a
-peer that is gone; `iroh.go` waits for the handshake itself.
+Phase 3 added two changes to `iroh/endpoint.go`. The original tried only the last good address for 5 s,
+on every connection to a device that had restarted: now that address gets a head start and the others
+follow. It also resumed sessions with early data, which a restarted peer rejects, ending the connection:
+now it does not resume.
+
+## P2P phase 3: structure and files (2026-12-21)
+
+Creating, editing, renaming, deleting and restoring notes and folders, and links, reach the other
+devices, with v0.5.4 and between two v6. v6 speaks only `lownotes/sync/5` (v0.3.4 and later) besides
+pairing: older versions pair but do not synchronize.
+
+| File in `internal/backend` | From Rust | Holds |
+| --- | --- | --- |
+| `catalog.go` | `catalog.rs` | history of names and places, merged the same way on every device |
+| `files.go` | `catalog_sync.rs` | one lock per open vault, recovery on first use and after any error |
+| `structure.go` | `catalog_sync.rs`, `structural.rs`, `creation.rs` | applying moves, deletions and restores, with a journal |
+| `notetx.go`, `crdt.go` | `note_transaction.rs`, `crdt.rs` | writing a text and its history together, conflict copies |
+| `linkops.go`, `images.go` | `link_operations.rs`, `local_images.rs` | link set, pictures passed on to other devices |
+| `live.go` | `network.rs` | what `internal/p2p/sync.go` asks of a vault |
+
+Different from v0.5 on purpose:
+
+- Texts typed at the same time while the devices are in contact are merged, even when a synchronization
+  runs meanwhile. v0.5 makes a conflict copy then. Edits made apart still give a copy.
+- One bad file does not stop the others; the round is repeated later.
+- A first failure is retried after 2 s before the interface hears of it.
+- Renaming a folder takes along notes that belong to a deleted folder of the same path.
+
+Tests:
+
+- `go test -count=1 ./...`. **Keep `-count=1`**: without it `go` checks every file the tests opened,
+  a great many, and seems to hang.
+- `TestDevicesConvergeWhateverHappens` runs random histories on three devices, with interruptions at
+  random steps, and requires equal vaults and no lost text. `LOWNOTES_FUZZ_FROM=<n>` runs 20 others.
+  Seeds from 600, 700, 800 and 900 (80 histories) passed after the last fix.
+- `LOWNOTES_SCALE=300 go test -run LargeVault -v ./internal/backend` prints timings.
+- `../spikes/pairing-interop`: `structure.ts` (create, rename, delete, restore, links, pictures, changes
+  made apart, then rounds that must change nothing), `big.ts` (two large vaults), `live.ts`, `run.ts`,
+  `gui-live.ts`, `stall.ts`. Pass `v6` instead of the v0.5 executable to `structure.ts` and `big.ts` for
+  two v6.
+
+300 notes on each side, on one computer: 11 s between two v6, 41 s with v0.5.4 (measured before the last
+speedup). A round with nothing to do takes 0.8 to 1.5 s with 600 notes, a new note about 1 s to arrive.
+
+Known limits:
+
+- **v0.5.4 defect on Windows**: when it receives a rename that only changes the case (`Note` to `note`),
+  it takes the renamed note for a new file at the old name and moves it away, leaving a
+  `(recreated conflict ...)` copy (`catalog_sync.rs`, last loop with `preserve_recreated_source`). The
+  cause is in v0.5's own code, whoever sends the rename. v6 receives such renames correctly.
+- v0.5.4 forgets a request to synchronize made during another one; the change then goes out within a
+  minute.
+- `[[links]]` in the text are not rewritten when a note is renamed.
+- Pictures are stored and passed on, not displayed.
+- Unfinished `pending-moves` and `pending-create` of v0.5 are reported, not completed: close v0.5
+  normally before opening its vault with v6.
+- Not tested: two networks, sleep and resume, macOS and Linux at run time.
 
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): P2P file synchronization (pairing and live editing work, see above), catalog identities and structural recovery, note
-  transactions, history/retention, MCP, updater, SQLite image store and local
+- Out of scope per the spec (stubbed): history/retention, MCP, updater, SQLite image store and local
   images (`convertFileSrc` points at an unserved path), AI/RAG/web search, export, "Open with",
   tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
 - No Content-Security-Policy: Tauri injected one from `tauri.conf.json`; Wails serves assets without
@@ -137,13 +184,8 @@ peer that is gone; `iroh.go` waits for the handshake itself.
   `tests/e2e/csp.pw.ts`) were removed with `src-tauri/`.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.
-- CRDT simplifications: no durable save intent (Markdown then state, each atomic), no conflict copy
-  when the state is newer than divergent Markdown (the Markdown always wins), and the cache does not
-  re-import a state file changed by another process.
 - Wikilinks use a light scanner (fences, inline code, `![[embeds]]` skipped) instead of a CommonMark
-  parser, and Markdown `[x](note.md)` links are not graph edges. `links.json` holds only the
-  `{version, links}` projection, not the Rust operation history.
-- Trash is `.lownotes/trash/<unix-ms>/<path>` plus `.entry.json`, not the Rust catalog archives.
+  parser, and Markdown `[x](note.md)` links are not graph edges.
 - Installer: NSIS is not installed system-wide; `packaging/wails/make-installer.ps1` uses `makensis` from
   PATH or from Tauri's cache (`%LOCALAPPDATA%\tauri\NSIS`, created by the baseline's Tauri bundle). With
   that cache present `wails3 task package` produced `bin/LowNotes-amd64-installer.exe` (12,680,917 bytes,

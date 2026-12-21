@@ -55,6 +55,7 @@ var store = &memoryStore{values: map[string]string{}}
 
 func TestMain(m *testing.M) {
 	credentials = store // tests never reach the system credential store
+	flush = func(*os.File) error { return nil }
 	os.Exit(m.Run())
 }
 

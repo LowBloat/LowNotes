@@ -172,29 +172,6 @@ func TestCoreSlice(t *testing.T) {
 	}
 }
 
-// External edits to the Markdown become a CRDT replacement on the next read.
-func TestExternalEdit(t *testing.T) {
-	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "n.md"), []byte("one"), 0o644)
-	m := newCrdtManager()
-	if _, err := m.state(root, "n.md"); err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(root, "n.md"), []byte("one two"), 0o644)
-	state, err := m.state(root, "n.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, _ := docFromState(state)
-	if textOf(doc) != "one two" {
-		t.Fatalf("got %q", textOf(doc))
-	}
-	saved, _ := readState(root, "n.md")
-	if fromDisk, _ := docFromState(saved); textOf(fromDisk) != "one two" {
-		t.Fatal("state file not updated")
-	}
-}
-
 func TestWikilinkTokens(t *testing.T) {
 	got := wikilinkTokens("[[A]] `[[B]]` ![[img.png]]\n```\n[[C]]\n```\n[[D|label]] [[E#h]]")
 	want := []string{"A", "D|label", "E#h"}

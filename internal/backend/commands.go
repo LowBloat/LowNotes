@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -27,8 +28,10 @@ type Host interface {
 type App struct {
 	mu       sync.RWMutex // guards settings
 	settings AppSettings
-	crdt     *crdtManager
 	host     Host
+
+	vaultsMu sync.Mutex
+	vaults   map[string]*openVault // by folder
 
 	netMu   sync.Mutex // serializes network restarts; taken before mu
 	bind    p2p.BindFunc
@@ -36,7 +39,7 @@ type App struct {
 }
 
 func New(host Host) *App {
-	return &App{settings: loadSettings(), crdt: newCrdtManager(), host: host}
+	return &App{settings: loadSettings(), host: host, vaults: map[string]*openVault{}}
 }
 
 type initialState struct {
@@ -86,6 +89,65 @@ func (a *App) Invoke(name string, raw json.RawMessage) (any, error) {
 	return result, wrap(err)
 }
 
+// open returns the one object that may touch a vault's files.
+func (a *App) open(root string) *openVault {
+	a.vaultsMu.Lock()
+	defer a.vaultsMu.Unlock()
+	root = filepath.Clean(root)
+	if a.vaults[root] == nil {
+		a.vaults[root] = newOpenVault(root)
+	}
+	return a.vaults[root]
+}
+
+// active is the open vault, and this device's id in its history.
+type activeVault struct {
+	*openVault
+	id, device string
+}
+
+func (a *App) active() (activeVault, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	vault := a.settings.activeVault()
+	if vault == nil {
+		return activeVault{}, cmdError("errors.noActiveVault")
+	}
+	device := "local"
+	if secret, err := p2p.DecodeSecretKey(vault.SecretKey); err == nil {
+		device = p2p.EndpointID(secret)
+	}
+	return activeVault{a.open(vault.Path), vault.ID, device}, nil
+}
+
+// inVault adapts a command that changes or reads the active vault.
+func inVault[T any](run func(a *App, v activeVault, f *files, args T) (any, error)) handler {
+	return cmd(func(a *App, args T) (any, error) {
+		v, err := a.active()
+		if err != nil {
+			return nil, err
+		}
+		var result any
+		err = v.do(func(f *files) (err error) {
+			result, err = run(a, v, f, args)
+			return err
+		})
+		return result, err
+	})
+}
+
+// restructure is inVault for a change that other devices learn by
+// synchronizing.
+func restructure[T any](run func(a *App, f *files, device string, args T) (any, error)) handler {
+	return inVault(func(a *App, v activeVault, f *files, args T) (any, error) {
+		result, err := run(a, f, v.device, args)
+		if err == nil {
+			a.syncNow(v.id)
+		}
+		return result, err
+	})
+}
+
 func (a *App) activeRoot() (string, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -94,17 +156,6 @@ func (a *App) activeRoot() (string, error) {
 		return "", cmdError("errors.noActiveVault")
 	}
 	return vault.Path, nil
-}
-
-// activeVault returns the folder and id of the open vault.
-func (a *App) activeVault() (root, id string, err error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	vault := a.settings.activeVault()
-	if vault == nil {
-		return "", "", cmdError("errors.noActiveVault")
-	}
-	return vault.Path, vault.ID, nil
 }
 
 func (a *App) initialState() (any, error) {
@@ -119,7 +170,7 @@ func (a *App) initialState() (any, error) {
 	items := []VaultItem{}
 	if active != nil {
 		var err error
-		if items, err = listVaultItems(active.Path); err != nil {
+		if items, err = a.open(active.Path).items(); err != nil {
 			return nil, err
 		}
 	}
@@ -339,172 +390,118 @@ func init() {
 
 		// Notes.
 		"list_notes": cmd(func(a *App, _ struct{}) (any, error) {
-			root, err := a.activeRoot()
+			v, err := a.active()
 			if err != nil {
 				return nil, err
 			}
-			return listVaultItems(root)
+			return v.items()
 		}),
-		"read_note": cmd(func(a *App, args struct{ Path string }) (any, error) {
-			root, err := a.activeRoot()
+		"read_note": inVault(func(a *App, _ activeVault, f *files, args struct{ Path string }) (any, error) {
+			path := cleanRel(args.Path)
+			state, err := f.state(path)
 			if err != nil {
 				return nil, err
 			}
-			content, err := readNoteFile(root, args.Path)
+			entries, err := f.entries()
 			if err != nil {
 				return nil, err
 			}
-			state, err := a.crdt.state(root, args.Path)
-			if err != nil {
-				return nil, err
+			// Without a catalog yet, the note is known by its path.
+			var id optional
+			if e := findPath(entries, path); e != nil {
+				id = optional(e.id)
 			}
 			return map[string]any{
-				"content": content, "crdt_update_base64": base64.RawURLEncoding.EncodeToString(state), "note_id": nil,
+				"content": textOf(f.docs[path]), "crdt_update_base64": base64.RawURLEncoding.EncodeToString(state), "note_id": id,
 			}, nil
 		}),
-		"save_note": cmd(func(a *App, args struct{ Path, Content string }) (any, error) {
-			root, vaultID, err := a.activeVault()
-			if err != nil {
-				return nil, err
-			}
-			state, changed, err := a.crdt.replaceNote(root, args.Path, args.Content)
+		"save_note": inVault(func(a *App, v activeVault, f *files, args struct{ Path, Content string }) (any, error) {
+			path := cleanRel(args.Path)
+			state, changed, err := f.replaceNote(path, args.Content)
 			if err == nil && changed {
-				a.emitCrdt(vaultID, args.Path, state)
-				a.broadcastNote(vaultID, args.Path)
+				a.emitCrdt(v.id, path, state)
+				a.broadcastNote(v.id, path)
 			}
 			return nil, err
 		}),
-		"crdt_apply_client_update": cmd(func(a *App, args struct {
-			NotePath     string
-			UpdateBase64 string
-			VaultID      *string
+		"crdt_apply_client_update": inVault(func(a *App, v activeVault, f *files, args struct {
+			NotePath       string
+			UpdateBase64   string
+			VaultID        *string
+			NoteID         *string
+			RecoveryUpdate bool
 		}) (any, error) {
 			update, err := base64.RawURLEncoding.DecodeString(args.UpdateBase64)
 			if err != nil {
 				return nil, cmdError("errors.invalidBase64")
 			}
-			root, id, err := a.activeVault()
-			if err != nil {
-				return nil, err
-			}
-			if args.VaultID != nil && *args.VaultID != "" && *args.VaultID != id {
+			if args.VaultID != nil && *args.VaultID != "" && *args.VaultID != v.id {
 				return nil, cmdError("ai.vaultChanged")
 			}
-			_, changed, err := a.crdt.applyUpdate(root, args.NotePath, update)
-			if err == nil && changed {
-				a.broadcastNote(id, args.NotePath)
+			if args.NoteID == nil || *args.NoteID == "" {
+				path := cleanRel(args.NotePath)
+				_, changed, err := f.applyUpdate(path, update)
+				if err == nil && changed {
+					a.broadcastNote(v.id, path)
+				}
+				return nil, err
+			}
+			r, err := f.applyEditor(*args.NoteID, cleanRel(args.NotePath), update, args.RecoveryUpdate)
+			switch {
+			case err != nil:
+			case r.copy != "":
+				a.host.Emit("p2p:conflict", p2p.Event{Type: "Conflict", NotePath: r.note, ConflictPath: r.copy})
+				a.syncNow(v.id)
+			case r.changed:
+				a.broadcastNote(v.id, r.note)
 			}
 			return nil, err
 		}),
-		"create_note": cmd(func(a *App, args struct {
+		"create_note": restructure(func(a *App, f *files, device string, args struct {
 			Path  string
 			Title *string
 		}) (any, error) {
-			root, err := a.activeRoot()
-			if err != nil {
-				return nil, err
-			}
 			a.mu.RLock()
 			content := defaultNoteContent(a.settings.Language)
 			a.mu.RUnlock()
 			if args.Title != nil {
 				content = "# " + *args.Title + "\n\n"
 			}
-			created, err := createNoteFile(root, args.Path, content)
-			if err == nil {
-				a.crdt.forget(root, created)
-			}
-			return created, err
+			path := notePath(args.Path)
+			return path, f.createItem(path, &content, device)
 		}),
-		"duplicate_note": cmd(func(a *App, args struct{ Path, NewPath string }) (any, error) {
-			root, err := a.activeRoot()
+		"duplicate_note": restructure(func(a *App, f *files, device string, args struct{ Path, NewPath string }) (any, error) {
+			content, err := readNoteFile(f.root, args.Path)
 			if err != nil {
 				return nil, err
 			}
-			content, err := readNoteFile(root, args.Path)
-			if err != nil {
-				return nil, err
-			}
-			created, err := createNoteFile(root, args.NewPath, content)
-			if err == nil {
-				a.crdt.forget(root, created)
-			}
-			return created, err
+			path := notePath(args.NewPath)
+			return path, f.createItem(path, &content, device)
 		}),
-		"create_folder": cmd(func(a *App, args struct{ Path string }) (any, error) {
-			root, err := a.activeRoot()
-			if err != nil {
-				return nil, err
-			}
-			return nil, createFolder(root, args.Path)
+		"create_folder": restructure(func(a *App, f *files, device string, args struct{ Path string }) (any, error) {
+			return nil, f.createItem(cleanRel(args.Path), nil, device)
 		}),
-		"rename_item": cmd(func(a *App, args struct{ OldPath, NewPath string }) (any, error) {
-			root, err := a.activeRoot()
-			if err != nil {
-				return nil, err
-			}
-			from, err := safeJoin(root, args.OldPath)
-			if err != nil {
-				return nil, err
-			}
-			to, err := safeJoin(root, args.NewPath)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := os.Lstat(from); err != nil {
-				return nil, cmdError("errors.sourceNotFound")
-			}
-			if _, err := os.Lstat(to); err == nil && !sameFile(from, to) {
-				return nil, cmdError("errors.targetExists")
-			}
-			return nil, a.crdt.exclusive(root, args.OldPath, func() error {
-				if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-					return err
-				}
-				if err := renamePath(from, to); err != nil {
-					return err
-				}
-				moveStates(root, cleanRel(args.OldPath), cleanRel(args.NewPath))
-				return nil
-			})
+		"rename_item": restructure(func(a *App, f *files, device string, args struct{ OldPath, NewPath string }) (any, error) {
+			return nil, f.renameItem(cleanRel(args.OldPath), cleanRel(args.NewPath), device)
 		}),
-		"delete_item": cmd(func(a *App, args struct{ Path string }) (any, error) {
-			root, err := a.activeRoot()
-			if err != nil {
-				return nil, err
-			}
-			return nil, a.crdt.exclusive(root, args.Path, func() error { return trashItem(root, args.Path) })
+		"delete_item": restructure(func(a *App, f *files, device string, args struct{ Path string }) (any, error) {
+			return nil, f.deleteItem(cleanRel(args.Path), device)
 		}),
-		"undo_last_delete": cmd(func(a *App, _ struct{}) (any, error) {
-			root, err := a.activeRoot()
-			if err != nil {
+		"undo_last_delete": restructure(func(a *App, f *files, device string, _ struct{}) (any, error) {
+			item, err := f.restoreLatest(device)
+			if item == nil {
 				return nil, err
 			}
-			entry, more, err := restoreLatest(root)
-			if err != nil || entry == nil {
-				return nil, err
-			}
-			a.crdt.forget(root, entry.Path)
-			return map[string]any{"path": entry.Path, "is_dir": entry.IsDir, "has_more": more}, nil
+			return item, err
 		}),
 
 		// Links and chat history.
-		"links_get": cmd(func(a *App, _ struct{}) (any, error) {
-			root, err := a.activeRoot()
-			if err != nil {
-				return nil, err
-			}
-			return graphLinks(root)
-		}),
-		"links_apply": cmd(func(a *App, args struct {
+		"links_get": inVault(func(a *App, _ activeVault, f *files, _ struct{}) (any, error) { return f.graph() }),
+		"links_apply": restructure(func(a *App, f *files, _ string, args struct {
 			Operations []LinkOperation
 			Origin     string
 		}) (any, error) {
-			root, err := a.activeRoot()
-			if err != nil {
-				return nil, err
-			}
-			return nil, applyLinkOperations(root, args.Operations, args.Origin)
+			return nil, f.applyLinks(args.Operations, args.Origin)
 		}),
 		"chat_history_get": cmd(func(a *App, args struct{ VaultID string }) (any, error) {
 			file, err := a.chatFile(args.VaultID)
@@ -527,6 +524,8 @@ func init() {
 			}
 			return nil, writeAtomic(file, args.History)
 		}),
+
+		"take_recovery_notices": cmd(func(a *App, _ struct{}) (any, error) { return takeNotices(), nil }),
 
 		// Preferences.
 		"save_theme":          setting(func(s *AppSettings, v string) { s.Theme = v }),
@@ -564,7 +563,6 @@ func init() {
 		"save_image_upload_settings": setting(func(s *AppSettings, v ImageUploadSettings) { s.ImageUpload = v }),
 
 		// Stubs: not ported in this experiment.
-		"take_recovery_notices":  value([]any{}),
 		"take_open_request":      value(nil),
 		"context_menu_supported": value(false),
 		"save_context_menu":      ok,
@@ -578,7 +576,7 @@ func init() {
 			"channel": "portable", "can_install": false, "updater_target": nil,
 		}),
 		"check_external_update": value(nil),
-		// P2P. Synchronization itself is not ported yet, only pairing.
+		// P2P.
 		"network_get_pair_info": cmd(func(a *App, _ struct{}) (any, error) { return a.waitPairInfo(), nil }),
 		"network_broadcast_awareness": cmd(func(a *App, args struct {
 			NotePath string
@@ -587,7 +585,7 @@ func init() {
 			return a.service(func(s *p2p.Service) error { s.BroadcastPresence(args.NotePath, args.Update); return nil })
 		}),
 		"network_sync_now": cmd(func(a *App, _ struct{}) (any, error) {
-			return a.service(func(*p2p.Service) error { return cmdError("not ported") })
+			return a.service(func(s *p2p.Service) error { s.SyncNow(); return nil })
 		}),
 		"network_request_pair": cmd(func(a *App, args struct{ PairCode string }) (any, error) {
 			invite, err := p2p.DecodePairCode(args.PairCode)
@@ -650,8 +648,11 @@ func vaultName(path, name string) string {
 }
 
 func cleanRel(path string) string {
-	clean, _ := normalizedPath(filepath.ToSlash(path))
-	return clean
+	path = strings.ReplaceAll(path, "\\", "/")
+	if clean, ok := normalizedPath(path); ok && clean != "" && !strings.HasPrefix(path, "/") {
+		return clean
+	}
+	return path // refused by whoever uses it
 }
 
 // sameFile allows a case-only rename on a case-insensitive file system.

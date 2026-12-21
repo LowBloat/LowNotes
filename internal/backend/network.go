@@ -62,10 +62,24 @@ func (a *App) restartNetwork() {
 		Token: vault.PairingToken,
 		Peers: vault.Peers,
 		Store: a,
-		Notes: &liveNotes{app: a, root: vault.Path, vaultID: vault.ID},
+		Vault: &syncedVault{app: a, vault: a.open(vault.Path), vaultID: vault.ID, device: p2p.EndpointID(secret)},
 		Emit:  a.host.Emit,
 		Bind:  a.bind,
 	}))
+}
+
+// broadcastNote sends a changed note to the paired devices of its vault.
+func (a *App) broadcastNote(vaultID, path string) {
+	if service := a.network.Load(); service != nil && service.VaultID() == vaultID {
+		service.BroadcastNote(path)
+	}
+}
+
+// syncNow tells the paired devices about a structural change.
+func (a *App) syncNow(vaultID string) {
+	if service := a.network.Load(); service != nil && service.VaultID() == vaultID {
+		service.SyncNow()
+	}
 }
 
 // networkVault returns the active vault with an identity that is already saved:

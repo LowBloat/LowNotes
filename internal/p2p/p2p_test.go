@@ -17,7 +17,7 @@ type device struct {
 	*Service
 	mu     sync.Mutex
 	saved  []Peer
-	notes  *memoryNotes
+	notes  *memoryVault
 	events chan Event
 }
 
@@ -42,15 +42,15 @@ func newDevice(t *testing.T, name string) *device {
 		t.Fatal(err)
 	}
 	identity := Identity{DeviceName: name, SecretKey: secret, VaultID: name, VaultName: name}
-	return startDevice(t, identity, &memoryNotes{notes: map[string]string{}})
+	return startDevice(t, identity, &memoryVault{notes: map[string]string{}})
 }
 
-func startDevice(t *testing.T, identity Identity, notes *memoryNotes) *device {
+func startDevice(t *testing.T, identity Identity, notes *memoryVault) *device {
 	t.Helper()
 	d := &device{events: make(chan Event, 1024), notes: notes}
 	d.Service = Start(Options{
 		Identity: identity,
-		Token:    NewPairingToken(), Store: d, Notes: d.notes, Bind: BindLoopback,
+		Token:    NewPairingToken(), Store: d, Vault: d.notes, Bind: BindLoopback,
 		Emit: func(_ string, payload any) { d.events <- payload.(Event) },
 	})
 	t.Cleanup(d.Stop)
@@ -83,8 +83,9 @@ func (d *device) invite(t *testing.T) Invite {
 }
 
 // stranger is an endpoint that follows no rules.
-func stranger(t *testing.T, target *device) (Transport, Conn, Stream) {
+func stranger(t *testing.T, target *device, alpn ...string) (Transport, Conn, Stream) {
 	t.Helper()
+	alpn = append(alpn, alpnPair)
 	secret, _ := DecodeSecretKey(NewSecretKey())
 	transport, err := BindLoopback(context.Background(), secret, alpnPair)
 	if err != nil {
@@ -93,7 +94,7 @@ func stranger(t *testing.T, target *device) (Transport, Conn, Stream) {
 	t.Cleanup(func() { transport.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
-	conn, err := transport.Dial(ctx, target.invite(t).Peer.Ticket, alpnPair)
+	conn, err := transport.Dial(ctx, target.invite(t).Peer.Ticket, alpn[0])
 	if err != nil {
 		t.Fatal(err)
 	}

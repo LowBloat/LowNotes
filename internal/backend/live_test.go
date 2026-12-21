@@ -2,10 +2,10 @@ package backend
 
 import (
 	"encoding/base64"
-	"encoding/json"
-	"math/rand/v2"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +22,14 @@ func pairedApps(t *testing.T) (a, b *App) {
 	b, _, _ = onlineApp(t)
 	for _, app := range []*App{a, b} {
 		call(t, app, "create_note", map[string]any{"path": "shared.md", "title": "Shared"})
-		app.crdt.forget(vaultRoot(app), "shared.md")
 	}
 	pairs := map[*App]*App{a: b, b: a}
 	for app, other := range pairs {
 		invite, err := p2p.DecodePairCode(other.waitPairInfo().PairCode)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.SavePeer(app.network.Load().VaultID(), invite.Peer); err != nil {
 			t.Fatal(err)
 		}
 		app.network.Load().SetPeers([]PeerConfig{invite.Peer})
@@ -45,11 +47,7 @@ func text(a *App, path string) string {
 // typeIn edits like the editor: its own document, then an incremental update.
 func typeIn(t *testing.T, a *App, path, insert string) {
 	t.Helper()
-	state, err := a.crdt.state(vaultRoot(a), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	editor, err := docFromState(state)
+	editor, err := docFromState(readBytes(t, a, path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,120 +70,105 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-func TestTwoAppsEditOneNote(t *testing.T) {
+func TestTwoAppsShareOneVault(t *testing.T) {
 	a, b := pairedApps(t)
-	typeIn(t, a, "shared.md", "from A 🙂\n")
-	eventually(t, "A to B", func() bool { return strings.Contains(text(b, "shared.md"), "from A 🙂") })
-	call(t, b, "save_note", map[string]any{"path": "shared.md", "content": text(b, "shared.md") + "from B\n"})
-	eventually(t, "B to A", func() bool { return strings.Contains(text(a, "shared.md"), "from B") })
-	for i := range 20 {
-		typeIn(t, a, "shared.md", "a"+string(rune('a'+i))+"\n")
-		typeIn(t, b, "shared.md", "b"+string(rune('a'+i))+"\n")
+	same := func(what string) {
+		t.Helper()
+		eventually(t, what, func() bool { return maps.Equal(notesOf(a), notesOf(b)) })
 	}
+	// Both had a note of the same name: the texts are equal, so it becomes one,
+	// and one of the two identities keeps a copy.
+	same("the first synchronization")
+	call(t, a, "create_note", map[string]any{"path": "folder/live.md", "title": "Live"})
+	eventually(t, "a new note", func() bool { return text(b, "folder/live.md") == "# Live\n\n" })
+	typeIn(t, a, "folder/live.md", "from A 🙂\n")
+	eventually(t, "A to B", func() bool { return strings.Contains(text(b, "folder/live.md"), "from A 🙂") })
+	call(t, b, "save_note", map[string]any{"path": "folder/live.md", "content": text(b, "folder/live.md") + "from B\n"})
+	eventually(t, "B to A", func() bool { return strings.Contains(text(a, "folder/live.md"), "from B") })
+	for i := range 20 {
+		typeIn(t, a, "folder/live.md", "a"+string(rune('a'+i))+"\n")
+		typeIn(t, b, "folder/live.md", "b"+string(rune('a'+i))+"\n")
+	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("A:\n%q\nB:\n%q", notesOf(a), notesOf(b))
+		}
+	}()
 	eventually(t, "the same text", func() bool {
-		one, two := text(a, "shared.md"), text(b, "shared.md")
+		one, two := text(a, "folder/live.md"), text(b, "folder/live.md")
 		return one == two && strings.Count(one, "\n") == 44
 	})
+	for path := range notesOf(a) {
+		if strings.Contains(path, "(conflict ") {
+			t.Errorf("typing together made %q", path)
+		}
+	}
 
-	// Same name, different notes: neither side may receive the other text.
-	for app, content := range map[*App]string{a: "one", b: "two"} {
-		call(t, app, "create_note", map[string]any{"path": "other.md", "title": content})
+	id := roundTrip(t, call(t, b, "read_note", map[string]any{"path": "folder/live.md"}))["note_id"]
+	call(t, a, "rename_item", map[string]any{"oldPath": "folder", "newPath": "moved"})
+	eventually(t, "a rename", func() bool { return text(b, "moved/live.md") != "" && text(b, "folder/live.md") == "" })
+	// The editor still open there keeps writing under the old name.
+	state := readBytes(t, b, "moved/live.md")
+	edit := func(add string) string {
+		doc := must(docFromState(state))
+		replaceText(doc, textOf(doc)+add)
+		return base64.RawURLEncoding.EncodeToString(doc.EncodeStateAsUpdate())
 	}
-	typeIn(t, a, "other.md", "more")
-	typeIn(t, b, "other.md", "more")
-	// A note deleted there stays deleted.
-	call(t, b, "delete_item", map[string]any{"path": "shared.md"})
-	typeIn(t, a, "shared.md", "late\n")
-	time.Sleep(500 * time.Millisecond)
-	if one, two := text(a, "other.md"), text(b, "other.md"); one != "# one\n\nmore" || two != "# two\n\nmore" {
-		t.Fatalf("unrelated notes merged: %q %q", one, two)
+	call(t, b, "crdt_apply_client_update", map[string]any{"notePath": "folder/live.md", "updateBase64": edit("old name\n"), "noteId": id})
+	eventually(t, "an edit under the old name", func() bool { return strings.Contains(text(a, "moved/live.md"), "old name") })
+
+	call(t, a, "delete_item", map[string]any{"path": "moved"})
+	eventually(t, "a deletion", func() bool { return text(b, "moved/live.md") == "" })
+	args := map[string]any{"notePath": "moved/live.md", "updateBase64": edit("too late\n"), "noteId": id}
+	if e := callErr(b, "crdt_apply_client_update", args); e != "errors.noteDeleted" {
+		t.Fatalf("late edit: %q", e)
 	}
-	if exists(filepath.Join(vaultRoot(b), "shared.md")) {
-		t.Fatal("a deleted note came back")
-	}
+	args["recoveryUpdate"] = true
+	call(t, b, "crdt_apply_client_update", args)
+	eventually(t, "a copy of the late edit", func() bool {
+		for path, content := range notesOf(a) {
+			if strings.Contains(path, "deleted conflict") && strings.Contains(content, "too late") {
+				return true
+			}
+		}
+		return false
+	})
+	call(t, b, "undo_last_delete", nil)
+	eventually(t, "a restored note", func() bool { return text(a, "moved/live.md") != "" })
+	same("the end")
 }
 
-func TestLiveNotesRefuseBadInput(t *testing.T) {
-	a, _, _ := onlineApp(t)
-	root := vaultRoot(a)
-	call(t, a, "create_note", map[string]any{"path": "Folder/Note.md", "title": "Note"})
-	notes := &liveNotes{app: a, root: root}
-	good, err := notes.State("Folder/Note.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before := text(a, "Folder/Note.md")
-	for _, path := range []string{
-		"", ".", "..", "../x.md", "folder/note.md", "Folder\\Note.md", "Folder//Note.md", "./Folder/Note.md",
-		"/Folder/Note.md", "Folder/Note.md/", "Folder/../Folder/Note.md", "file.txt", "missing.md", "Folder",
-		".lownotes/trash/1/x.md", "C:/x.md", "Folder/Note.md:stream.md", "Folder/Note.md ",
-	} {
-		if err := notes.Merge(path, good); err == nil {
-			t.Errorf("merged into %q", path)
-		}
-		if _, _, err := notes.StateFile(path); err == nil {
-			t.Errorf("read %q", path)
-		}
-	}
-
-	// Damaged updates fail without a crash and leave a readable note.
-	editor, _ := docFromState(good)
-	body := editor.GetText(textName)
-	editor.Transact(func(txn *crdt.Transaction) { body.Insert(txn, 0, "título 🙂 ", nil) })
-	valid := editor.EncodeStateAsUpdate()
-	random := rand.New(rand.NewPCG(1, 2))
-	for range 20000 {
-		damaged := append([]byte{}, valid...)
-		for range 1 + random.IntN(4) {
-			damaged[random.IntN(len(damaged))] = byte(random.IntN(256))
-		}
-		_, _ = sharesHistory(good, damaged[:1+random.IntN(len(damaged))])
-		_, _ = sharesHistory(good, damaged)
-	}
-	for i := range len(valid) {
-		_ = notes.Merge("Folder/Note.md", valid[:i])
-	}
-	if text(a, "Folder/Note.md") != before {
-		t.Fatal("a truncated update changed the note")
-	}
-	if err := notes.Merge("Folder/Note.md", valid); err != nil || text(a, "Folder/Note.md") != "título 🙂 "+before {
-		t.Fatalf("a valid update after the damaged ones: %v", err)
-	}
-
-	huge := crdt.New()
-	content := huge.GetText(textName)
-	_ = crdt.ApplyUpdateV1(huge, valid, nil)
-	huge.Transact(func(txn *crdt.Transaction) { content.Insert(txn, 0, strings.Repeat("x", maxNoteBytes), nil) })
-	if err := notes.Merge("Folder/Note.md", huge.EncodeStateAsUpdate()); err == nil {
-		t.Fatal("accepted a note over the size limit")
-	}
-	if text(a, "Folder/Note.md") != "título 🙂 "+before {
-		t.Fatal("the oversized update changed the note")
-	}
-}
-
-func TestStateFilesMatchTheirHashes(t *testing.T) {
-	a, _, _ := onlineApp(t)
+func TestEditsMadeApartMeetAgain(t *testing.T) {
+	a, b := pairedApps(t)
+	eventually(t, "the first synchronization", func() bool { return maps.Equal(notesOf(a), notesOf(b)) })
 	call(t, a, "create_note", map[string]any{"path": "n.md", "title": "N"})
-	notes := &liveNotes{app: a, root: vaultRoot(a)}
-	name, file, err := notes.StateFile("n.md")
-	if err != nil {
-		t.Fatal(err)
+	eventually(t, "a new note", func() bool { return text(b, "n.md") != "" })
+	bind := b.bind
+	b.StopNetwork()
+	call(t, a, "save_note", map[string]any{"path": "n.md", "content": "of a"})
+	call(t, b, "save_note", map[string]any{"path": "n.md", "content": "of b"})
+	call(t, b, "create_note", map[string]any{"path": "b.md", "title": "B"})
+	b.StartNetwork(bind) // finds A, which waits for a port that is gone
+	eventually(t, "both texts on both", func() bool {
+		one, two := notesOf(a), notesOf(b)
+		texts := slices.Collect(maps.Values(one))
+		return maps.Equal(one, two) && slices.Contains(texts, "of a") && slices.Contains(texts, "of b") && one["b.md"] != ""
+	})
+}
+
+func notesOf(a *App) map[string]string {
+	notes := map[string]string{}
+	items, _ := listVaultItems(vaultRoot(a))
+	for _, item := range items {
+		if !item.IsDir {
+			notes[item.Path] = text(a, item.Path)
+		}
 	}
-	if got := notes.StateHashes()["n.md"]; got.Name != name || len(got.Hash) != 64 {
-		t.Fatalf("%+v", got)
-	}
-	if shared, err := notes.SharesHistory("n.md", file); err != nil || !shared {
-		t.Fatal(shared, err)
-	}
-	if _, err := notes.SharesHistory("n.md", encodeStateFile("m.md", file)); err == nil {
-		t.Fatal("accepted the history of another note")
-	}
-	raw, _ := json.Marshal(p2p.Numbers{1, 2})
-	if string(raw) != "[1,2]" {
-		t.Fatal(string(raw))
-	}
+	return notes
+}
+
+func readBytes(t *testing.T, a *App, path string) []byte {
+	t.Helper()
+	read := roundTrip(t, call(t, a, "read_note", map[string]any{"path": path}))
+	return must(base64.RawURLEncoding.DecodeString(read["crdt_update_base64"].(string)))
 }

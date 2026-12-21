@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -13,49 +14,23 @@ import (
 // Live editing: every change to a note reaches the paired devices at once, on
 // one connection per device and one stream per message.
 //
-// A device never merges, nor sends, a note unless both sides are known to share
-// its history: merging two unrelated notes that happen to have the same name
-// would put both texts in one file. A received update proves it; so does the
-// file list a v0.5 device sends when it tries to synchronize, and between v6
-// devices a direct question does.
+// A device that was away may have edited the same note, so nothing live is sent
+// or accepted before a synchronization with it since it was last lost: that one
+// decides what becomes of concurrent texts.
 
 const (
-	liveIdleTimeout = 60 * time.Second
-	liveSendTimeout = 30 * time.Second
-	// How long a different note of the same name is left alone.
-	unrelatedRetry   = 10 * time.Minute
+	liveIdleTimeout  = 60 * time.Second
+	liveSendTimeout  = 30 * time.Second
 	maxPresenceBytes = 64 << 10
 )
 
-// liveRetry is how often to ask again about a note not known to share its
-// history, and to send again what did not arrive. Tests shorten it.
+// liveRetry is how long an edit waits to look again for a device that is away.
+// Tests shorten it.
 var liveRetry = 20 * time.Second
 
 // liveConfirm is how long a message may stay unconfirmed before the connection
 // is taken for dead, as when the other computer went to sleep.
 var liveConfirm = 8 * time.Second
-
-// ErrUnrelated refuses an update for a note that is not the same note here.
-const ErrUnrelated = Error("live update for an unrelated note")
-
-var errAway = errors.New("the device did not answer")
-
-// Notes is the vault of a Service. Paths come from other devices: every method
-// refuses one that does not name an existing note exactly.
-type Notes interface {
-	// Merge applies a peer's full state, or returns ErrUnrelated.
-	Merge(path string, state []byte) error
-	// State is the note's current full state.
-	State(path string) ([]byte, error)
-	// StateFile is the note's history as stored in the vault, and its name there.
-	StateFile(path string) (name string, data []byte, err error)
-	// SharesHistory compares a note with a history file of another device.
-	SharesHistory(path string, file []byte) (bool, error)
-	// StateHashes has the stored history files, by note.
-	StateHashes() map[string]StateHash
-}
-
-type StateHash struct{ Name, Hash string }
 
 // Numbers is a byte array in the form Rust gives Vec<u8>: a list of numbers.
 type Numbers []byte
@@ -105,32 +80,31 @@ type livePacket struct {
 	Update   Numbers `json:"update"`
 }
 
-type fileMeta struct {
-	Path     string `json:"path"`
-	Modified uint64 `json:"modified_ms"`
-	Size     uint64 `json:"size"`
-	Hash     string `json:"hash"`
-}
-
-type fileRequest struct {
-	Path string `json:"path"`
-}
-
-type filePut struct {
-	Meta    fileMeta `json:"meta"`
-	Content Numbers  `json:"content"`
+// noteEdit has the whole state of a note, so that only the newest matters.
+type noteEdit struct {
+	EntryID  string `json:"entry_id"`
+	NotePath string `json:"note_path"`
+	Update   string `json:"update_base64"`
 }
 
 // link is what this device knows about a peer and still has to tell it.
 // Guarded by Service.mu.
 type link struct {
-	dirty    map[string]bool      // edited notes; the text is read when sent
-	presence map[string][]byte    // newest cursor per note
-	askAt    map[string]time.Time // notes in use here, and when to ask about each
-	shared   map[string]bool      // notes known to have the same history there
-	wake     chan struct{}
-	ctx      context.Context
-	stop     context.CancelFunc
+	dirty    map[string]bool   // edited notes; the text is read when sent
+	presence map[string][]byte // newest cursor per note
+
+	synced    bool      // since the peer was last lost
+	requested bool      // synchronize now
+	due       time.Time // the next periodic synchronization
+	tried     time.Time // the last one
+	failures  int       // in a row
+	quiet     int       // successful ones in a row that changed nothing
+
+	repeated int // rounds in a row that asked for another
+
+	wake chan struct{}
+	ctx  context.Context
+	stop context.CancelFunc
 }
 
 func (l *link) signal() {
@@ -140,166 +114,165 @@ func (l *link) signal() {
 	}
 }
 
-// linkLocked returns the link of a paired device, starting its sender.
-func (s *Service) linkLocked(id string) *link {
-	if l := s.links[id]; l != nil {
-		return l
-	}
-	ctx, stop := context.WithCancel(s.ctx)
-	l := &link{
-		dirty: map[string]bool{}, presence: map[string][]byte{},
-		askAt: map[string]time.Time{}, shared: map[string]bool{},
-		wake: make(chan struct{}, 1), ctx: ctx, stop: stop,
-	}
-	s.links[id] = l
-	s.running.Go(func() { s.deliver(id, l) })
-	return l
+func (l *link) request() {
+	l.requested = true
+	l.signal()
 }
 
-// BroadcastNote sends a note's new text to every paired device that has it.
-func (s *Service) BroadcastNote(path string) {
-	s.broadcast(path, func(l *link) { l.dirty[path] = true })
+// lost makes the next contact start with a synchronization.
+func (l *link) lost() {
+	l.synced = false
+	clear(l.presence) // cursors are worthless later
+	l.request()
 }
 
-// BroadcastPresence sends this device's cursor in a note.
-func (s *Service) BroadcastPresence(path string, update []byte) {
-	if len(update) > maxPresenceBytes {
-		return
-	}
-	s.broadcast(path, func(l *link) { l.presence[path] = update })
-}
-
-func (s *Service) broadcast(path string, add func(l *link)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// startLinksLocked starts what keeps each paired device up to date.
+func (s *Service) startLinksLocked() {
 	if s.transport == nil || s.ctx.Err() != nil {
 		return
 	}
 	for _, peer := range s.peers {
-		l := s.linkLocked(peer.EndpointID)
-		add(l)
-		if _, ok := l.askAt[path]; !ok {
-			l.askAt[path] = time.Time{}
+		id := peer.EndpointID
+		if s.links[id] != nil {
+			continue
 		}
+		ctx, stop := context.WithCancel(s.ctx)
+		l := &link{
+			dirty: map[string]bool{}, presence: map[string][]byte{}, requested: true,
+			wake: make(chan struct{}, 1), ctx: ctx, stop: stop,
+		}
+		s.links[id] = l
+		s.running.Go(func() { s.serveLink(id, l) })
+	}
+}
+
+// BroadcastNote sends a note's new text to every paired device.
+func (s *Service) BroadcastNote(path string) {
+	s.eachLink(func(l *link) {
+		l.dirty[path] = true
+		l.quiet = 0
+		next := time.Now().Add(syncInterval)
+		if !l.synced {
+			next = l.tried.Add(liveRetry)
+		}
+		if next.Before(l.due) {
+			l.due = next
+		}
+	})
+}
+
+// BroadcastPresence sends this device's cursor in a note.
+func (s *Service) BroadcastPresence(path string, update []byte) {
+	if len(update) <= maxPresenceBytes {
+		s.eachLink(func(l *link) {
+			if l.synced {
+				l.presence[path] = update
+			}
+		})
+	}
+}
+
+// SyncNow synchronizes with every paired device, even one that was away.
+func (s *Service) SyncNow() { s.eachLink((*link).request) }
+
+func (s *Service) eachLink(change func(l *link)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.links {
+		change(l)
 		l.signal()
 	}
 }
 
-// setShared records whether a peer's note is the same note as here.
-func (s *Service) setShared(id, path string, shared bool) {
+// withLink changes what is known about one peer, if it is still paired.
+func (s *Service) withLink(id string, change func(l *link)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.isPeerLocked(id) || s.ctx.Err() != nil {
-		return
-	}
-	l := s.linkLocked(id)
-	if shared {
-		l.shared[path] = true
-		l.signal()
-	} else {
-		delete(l.shared, path)
-		delete(l.dirty, path)
-		l.askAt[path] = time.Now().Add(unrelatedRetry)
+	if l := s.links[id]; l != nil {
+		change(l)
 	}
 }
 
-type task int
-
-const (
-	taskNone task = iota
-	taskNote
-	taskAsk
-	taskPresence
-)
-
-// nextTask takes one thing to send. Text goes before the cursors that point
-// into it.
-func (s *Service) nextTask(l *link) (task, string, []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for path := range l.dirty {
-		if l.shared[path] {
-			delete(l.dirty, path)
-			return taskNote, path, nil
-		}
-	}
-	for path, at := range l.askAt {
-		if !l.shared[path] && time.Now().After(at) {
-			l.askAt[path] = time.Now().Add(liveRetry)
-			return taskAsk, path, nil
-		}
-	}
-	for path, update := range l.presence {
-		delete(l.presence, path)
-		return taskPresence, path, update
-	}
-	return taskNone, "", nil
-}
-
-// deliver sends to one peer until it is removed or the service stops.
-func (s *Service) deliver(id string, l *link) {
+// serveLink synchronizes with one peer when due and sends it live changes in
+// between, until the peer is removed or the service stops.
+func (s *Service) serveLink(id string, l *link) {
 	conn := &liveConn{}
-	defer conn.drop("live done")
-	retry := time.NewTicker(liveRetry)
-	defer retry.Stop()
+	defer func() { conn.drop("live done") }()
 	lastSent := time.Now()
-	for {
+	for l.ctx.Err() == nil {
+		s.mu.Lock()
+		wait := time.Until(l.due)
+		syncing := l.requested || wait <= 0
+		s.mu.Unlock()
+		if syncing {
+			s.syncWith(id, l)
+			continue
+		}
+		sent, err := s.sendNext(id, l, conn)
+		if err != nil && l.ctx.Err() == nil {
+			slog.Debug("p2p: live message not delivered", "error", err)
+			conn.drop("live")
+			s.withLink(id, (*link).lost)
+			continue
+		}
+		if sent {
+			lastSent = time.Now()
+			continue
+		}
+		if conn.Conn != nil {
+			if idle := time.Until(lastSent.Add(liveIdleTimeout)); idle <= 0 {
+				conn.drop("live done")
+			} else {
+				wait = min(wait, idle)
+			}
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-l.ctx.Done():
-			return
 		case <-l.wake:
-		case <-retry.C:
-			if time.Since(lastSent) > liveIdleTimeout {
-				conn.drop("live done")
-			}
-			s.mu.Lock()
-			waiting := len(l.dirty) > 0
-			s.mu.Unlock()
-			if !waiting {
-				continue
-			}
+		case <-timer.C:
 		}
-	drain:
-		for l.ctx.Err() == nil {
-			kind, path, update := s.nextTask(l)
-			var err error
-			switch kind {
-			case taskNone:
-				break drain
-			case taskNote:
-				var state []byte
-				if state, err = s.options.Notes.State(path); err != nil {
-					continue // deleted or renamed meanwhile
-				}
-				if err = s.sendLive(l, conn, id, "CrdtUpdate", livePacket{path, state}); err != nil && !errors.Is(err, errSendTooLarge) {
-					s.mu.Lock()
-					l.dirty[path] = true
-					s.mu.Unlock()
-				}
-			case taskAsk:
-				var shared bool
-				if shared, err = s.askShared(l, id, path); err == nil {
-					s.setShared(id, path, shared)
-				}
-			case taskPresence:
-				err = s.sendLive(l, conn, id, "Awareness", livePacket{path, update})
+		timer.Stop()
+	}
+}
+
+// sendNext sends one thing. Text goes before the cursors that point into it.
+func (s *Service) sendNext(id string, l *link, conn *liveConn) (bool, error) {
+	s.mu.Lock()
+	var note, cursor string
+	var update []byte
+	if l.synced {
+		for note = range l.dirty {
+			delete(l.dirty, note)
+			break
+		}
+		if note == "" {
+			for cursor, update = range l.presence {
+				delete(l.presence, cursor)
+				break
 			}
-			if err != nil {
-				slog.Debug("p2p: live message not delivered", "error", err)
-				if errors.Is(err, errAway) {
-					s.mu.Lock()
-					clear(l.presence) // cursors are worthless later
-					s.mu.Unlock()
-					break drain // until the next change or retry
-				}
-				if kind == taskNote {
-					break drain
-				}
-				continue
-			}
-			lastSent = time.Now()
 		}
 	}
+	s.mu.Unlock()
+	switch {
+	case note != "":
+		entry, state, err := s.options.Vault.State(note)
+		if err != nil {
+			if errors.Is(err, ErrNeedsSync) {
+				s.withLink(id, (*link).request)
+			}
+			return true, nil // deleted or renamed meanwhile
+		}
+		err = s.sendLive(l, conn, id, note, "IdentifiedCrdt", noteEdit{entry, note, base64.StdEncoding.EncodeToString(state)})
+		if errors.Is(err, errSendTooLarge) {
+			slog.Warn("p2p: a note is too large to send")
+			err = nil
+		}
+		return true, err
+	case cursor != "":
+		return true, s.sendLive(l, conn, id, "", "Awareness", livePacket{cursor, update})
+	}
+	return false, nil
 }
 
 func (s *Service) dialPeer(ctx context.Context, id string) (Conn, error) {
@@ -316,9 +289,9 @@ func (s *Service) dialPeer(ctx context.Context, id string) (Conn, error) {
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	conn, err := transport.Dial(dialCtx, ticket, alpnPair)
+	conn, err := transport.Dial(dialCtx, ticket, alpnSync)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errAway, err)
+		return nil, fmt.Errorf("the device did not answer: %w", err)
 	}
 	if conn.RemoteID() != id {
 		conn.Close(1, "identity")
@@ -328,7 +301,7 @@ func (s *Service) dialPeer(ctx context.Context, id string) (Conn, error) {
 	return &dialedConn{conn, release}, nil
 }
 
-// dialedConn ends with the context it was dialed in, unblocking its writes.
+// dialedConn ends with the context it was dialed in, unblocking its streams.
 type dialedConn struct {
 	Conn
 	release func() bool
@@ -352,9 +325,8 @@ func (c *liveConn) drop(reason string) {
 	}
 }
 
-// sendLive uses the open connection, or a new one when it has ended: older
-// versions close it after each message.
-func (s *Service) sendLive(l *link, conn *liveConn, id, kind string, body livePacket) error {
+// sendLive uses the open connection, or a new one when it has ended.
+func (s *Service) sendLive(l *link, conn *liveConn, id, note, kind string, body any) error {
 	var err error
 	for range 2 {
 		if conn.Conn == nil || isDone(conn.Conn) {
@@ -364,7 +336,7 @@ func (s *Service) sendLive(l *link, conn *liveConn, id, kind string, body livePa
 				return err
 			}
 		}
-		if err = s.sendOne(l, conn, kind, body); err == nil || errors.Is(err, errSendTooLarge) {
+		if err = s.sendOne(l, conn, id, note, kind, body); err == nil || errors.Is(err, errSendTooLarge) {
 			return err
 		}
 		conn.drop("live")
@@ -372,7 +344,7 @@ func (s *Service) sendLive(l *link, conn *liveConn, id, kind string, body livePa
 	return err
 }
 
-func (s *Service) sendOne(l *link, conn *liveConn, kind string, body livePacket) error {
+func (s *Service) sendOne(l *link, conn *liveConn, id, note, kind string, body any) error {
 	ctx, cancel := context.WithTimeout(l.ctx, liveSendTimeout)
 	defer cancel()
 	stream, err := conn.OpenStream(ctx)
@@ -391,7 +363,7 @@ func (s *Service) sendOne(l *link, conn *liveConn, kind string, body livePacket)
 	// except for the first of a connection, where v0.5 never does.
 	first := !conn.confirms
 	conn.confirms = true
-	if first || kind != "CrdtUpdate" {
+	if first || note == "" {
 		stream.CancelRead(0) // both halves must end for the stream to be freed
 		return nil
 	}
@@ -404,12 +376,10 @@ func (s *Service) sendOne(l *link, conn *liveConn, kind string, body livePacket)
 			return
 		}
 		open.Close(1, "unconfirmed")
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if l.ctx.Err() == nil {
-			l.dirty[body.NotePath] = true
-			l.signal()
-		}
+		s.withLink(id, func(l *link) {
+			l.dirty[note] = true
+			l.lost()
+		})
 	}()
 	return nil
 }
@@ -421,119 +391,6 @@ func isDone(conn Conn) bool {
 	default:
 		return false
 	}
-}
-
-// askShared asks a v6 device for its history of a note. A v0.5 device ends the
-// connection instead of answering, but it also takes it as a sign that this
-// device is back and soon sends its file list (see checkManifest).
-func (s *Service) askShared(l *link, id, path string) (bool, error) {
-	conn, err := s.dialPeer(l.ctx, id)
-	if err != nil {
-		return false, err
-	}
-	defer conn.Close(0, "answered")
-	ctx, cancel := context.WithTimeout(l.ctx, liveSendTimeout)
-	defer cancel()
-	stream, err := conn.OpenStream(ctx)
-	if err != nil {
-		return false, err
-	}
-	file, err := requestFile(stream, path, liveSendTimeout)
-	if err != nil {
-		return false, err
-	}
-	return s.options.Notes.SharesHistory(path, file)
-}
-
-func requestFile(stream Stream, path string, timeout time.Duration) ([]byte, error) {
-	_ = stream.SetWriteDeadline(time.Now().Add(timeout))
-	if err := sendPacket(stream, "Request", fileRequest{path}); err != nil {
-		return nil, err
-	}
-	packet, err := recvPacket(stream, maxPacketBytes, timeout)
-	if err != nil {
-		return nil, err
-	}
-	var put filePut
-	if packet.Kind != "Put" {
-		return nil, errors.New("no history for this note: " + packet.Kind)
-	}
-	if err := unmarshal(packet, &put); err != nil {
-		return nil, err
-	}
-	return put.Content, nil
-}
-
-// answerState is the other side of askShared.
-func (s *Service) answerState(conn Conn, stream Stream, packet Packet) error {
-	var request fileRequest
-	if err := unmarshal(packet, &request); err != nil {
-		conn.Close(1, "request")
-		return err
-	}
-	_ = stream.SetWriteDeadline(time.Now().Add(liveSendTimeout))
-	name, data, err := s.options.Notes.StateFile(request.Path)
-	if err != nil {
-		err = sendPacket(stream, "Done", nil)
-	} else {
-		err = sendPacket(stream, "Put", filePut{Meta: fileMeta{Path: name, Size: uint64(len(data))}, Content: data})
-	}
-	if err != nil {
-		conn.Close(1, "answer")
-		return err
-	}
-	_ = stream.CloseWrite()
-	s.linger(conn)
-	conn.Close(0, "answered")
-	return nil
-}
-
-// checkManifest learns from the file list of a v0.5 device which notes are the
-// same on both sides. Reading its history changes nothing there.
-func (s *Service) checkManifest(conn Conn, stream Stream, packet Packet) error {
-	var manifest map[string]fileMeta
-	if err := unmarshal(packet, &manifest); err != nil {
-		conn.Close(1, "manifest")
-		return err
-	}
-	id := conn.RemoteID()
-	hashes := s.options.Notes.StateHashes()
-	s.mu.Lock()
-	if !s.isPeerLocked(id) || s.ctx.Err() != nil {
-		s.mu.Unlock()
-		conn.Close(1, "unauthorized")
-		return Error("errors.unauthorizedDevice")
-	}
-	l := s.linkLocked(id)
-	previous := l.shared
-	l.shared = map[string]bool{}
-	var unknown []string
-	for path, state := range hashes {
-		meta, listed := manifest[state.Name]
-		if !listed {
-			continue // deleted there, or never created
-		}
-		if meta.Hash == state.Hash || previous[path] {
-			l.shared[path] = true
-		} else if _, inUse := l.askAt[path]; inUse {
-			unknown = append(unknown, path)
-		}
-	}
-	l.signal()
-	s.mu.Unlock()
-	for _, path := range unknown {
-		file, err := requestFile(stream, hashes[path].Name, liveSendTimeout)
-		if err != nil {
-			conn.Close(1, "history")
-			return err
-		}
-		if shared, err := s.options.Notes.SharesHistory(path, file); err == nil {
-			s.setShared(id, path, shared)
-		}
-	}
-	// Not "Done": nothing was synchronized, and the other device must not say so.
-	conn.Close(1, "unsupported")
-	return nil
 }
 
 // receiveLive handles the first live message and the ones that follow it on
@@ -570,18 +427,25 @@ func (s *Service) receiveLive(conn Conn, stream Stream, packet Packet) error {
 }
 
 func (s *Service) applyLive(id string, packet Packet) error {
-	var live livePacket
 	switch packet.Kind {
-	case "CrdtUpdate":
-		if err := unmarshal(packet, &live); err != nil {
+	case "IdentifiedCrdt":
+		var edit noteEdit
+		if err := unmarshal(packet, &edit); err != nil {
 			return err
 		}
-		err := s.options.Notes.Merge(live.NotePath, live.Update)
-		if err == nil || errors.Is(err, ErrUnrelated) {
-			s.setShared(id, live.NotePath, err == nil)
+		update, err := base64.StdEncoding.DecodeString(edit.Update)
+		if err != nil {
+			return err
+		}
+		if err = ErrNeedsSync; s.inContact(id) {
+			err = s.options.Vault.Merge(edit.EntryID, edit.NotePath, update)
+		}
+		if err != nil {
+			s.withLink(id, (*link).request)
 		}
 		return err
 	case "Awareness":
+		var live livePacket
 		if err := unmarshal(packet, &live); err != nil {
 			return err
 		}

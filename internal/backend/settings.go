@@ -167,7 +167,8 @@ func settingsFile() string { return filepath.Join(ConfigDir(), "settings.json") 
 func loadSettings() AppSettings {
 	settings := defaultSettings()
 	settings.file = settingsFile()
-	data, err := os.ReadFile(settings.file)
+	var data []byte
+	err := retry(func() (err error) { data, err = os.ReadFile(settings.file); return err })
 	if err != nil {
 		return settings
 	}

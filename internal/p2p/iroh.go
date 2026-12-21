@@ -179,6 +179,9 @@ func (t *irohTransport) Close() error {
 	return t.endpoint.Shutdown(ctx)
 }
 
+// EndpointID is the id a device has with this secret key, online or not.
+func EndpointID(secret [32]byte) string { return key.NewSecretKey(secret).Public().String() }
+
 // ticketID is the endpoint a ticket names.
 func ticketID(ticket string) (string, error) {
 	addr, err := endpointticket.Decode(ticket)

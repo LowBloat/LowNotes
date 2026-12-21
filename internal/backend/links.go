@@ -1,11 +1,10 @@
 package backend
 
 import (
-	"encoding/json"
+	"cmp"
+	"maps"
 	"net/url"
-	"os"
-	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -24,16 +23,6 @@ type LinkOperation struct {
 type linkStore struct {
 	Version int        `json:"version"`
 	Links   []LinkEdge `json:"links"`
-}
-
-func linksFile(root string) string { return filepath.Join(root, ".lownotes", "links.json") }
-
-func loadLinks(root string) linkStore {
-	store := linkStore{Version: 1, Links: []LinkEdge{}}
-	if data, err := os.ReadFile(linksFile(root)); err == nil {
-		_ = json.Unmarshal(data, &store)
-	}
-	return store
 }
 
 // wikilinkTokens returns the targets of [[...]] outside code, skipping ![[...]] embeds.
@@ -163,8 +152,9 @@ func resolveTarget(items []VaultItem, source, token string) (string, bool) {
 	return found, found != ""
 }
 
-func graphLinks(root string) ([]LinkEdge, error) {
-	items, err := listVaultItems(root)
+// graph has every link between notes: the set, then what the texts say.
+func (f *files) graph() ([]LinkEdge, error) {
+	items, err := listVaultItems(f.root)
 	if err != nil {
 		return nil, err
 	}
@@ -176,11 +166,20 @@ func graphLinks(root string) ([]LinkEdge, error) {
 	}
 	edges := []LinkEdge{}
 	seen := map[[2]string]bool{}
-	manual := loadLinks(root).Links
-	sort.SliceStable(manual, func(i, j int) bool { return manual[i].Origin == "manual" && manual[j].Origin != "manual" })
-	for _, edge := range manual {
+	history, _, err := f.links()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := f.entries()
+	if err != nil {
+		return nil, err
+	}
+	drawn := slices.SortedFunc(maps.Values(history.current(entries)), func(a, b LinkEdge) int {
+		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Target, b.Target), -strings.Compare(a.Origin, b.Origin))
+	})
+	for _, edge := range drawn {
 		key := [2]string{edge.Source, edge.Target}
-		if edge.Origin != "wikilink" && notes[edge.Source] && notes[edge.Target] && edge.Source != edge.Target && !seen[key] {
+		if notes[edge.Source] && notes[edge.Target] && edge.Source != edge.Target && !seen[key] {
 			seen[key] = true
 			edges = append(edges, edge)
 		}
@@ -189,7 +188,7 @@ func graphLinks(root string) ([]LinkEdge, error) {
 		if item.IsDir {
 			continue
 		}
-		content, err := readNoteFile(root, item.Path)
+		content, err := readNoteFile(f.root, item.Path)
 		if err != nil {
 			continue
 		}
@@ -203,28 +202,4 @@ func graphLinks(root string) ([]LinkEdge, error) {
 		}
 	}
 	return edges, nil
-}
-
-func applyLinkOperations(root string, operations []LinkOperation, origin string) error {
-	if origin == "" {
-		origin = "manual"
-	}
-	store := loadLinks(root)
-	for _, op := range operations {
-		kept := store.Links[:0]
-		for _, edge := range store.Links {
-			if !(edge.Source == op.Source && edge.Target == op.Target && edge.Origin == origin) {
-				kept = append(kept, edge)
-			}
-		}
-		store.Links = kept
-		if op.Action == "add" {
-			store.Links = append(store.Links, LinkEdge{Source: op.Source, Target: op.Target, Origin: origin})
-		}
-	}
-	data, err := json.MarshalIndent(store, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeAtomic(linksFile(root), data)
 }

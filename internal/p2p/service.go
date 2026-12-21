@@ -12,6 +12,8 @@ import (
 const (
 	// alpnPair is the protocol every LowNotes version pairs with.
 	alpnPair = "lownotes/sync/2"
+	// alpnSync is the only one spoken for the rest. LowNotes has it since 0.3.4.
+	alpnSync = "lownotes/sync/5"
 
 	pairAnswerTimeout = 120 * time.Second
 
@@ -47,7 +49,7 @@ type Options struct {
 	Token    string
 	Peers    []Peer
 	Store    Store
-	Notes    Notes
+	Vault    Vault
 	// Emit sends an interface event.
 	Emit func(name string, payload any)
 	Bind BindFunc
@@ -68,6 +70,9 @@ type Event struct {
 	Message    string  `json:"message,omitempty"`
 	NotePath   string  `json:"note_path,omitempty"`
 	Update     Numbers `json:"update,omitempty"`
+	Changed    *int    `json:"changed,omitempty"`
+	// ConflictPath is the copy that keeps a text which lost its place.
+	ConflictPath string `json:"conflict_path,omitempty"`
 }
 
 // Service is the network of the active vault, from Start to Stop.
@@ -85,7 +90,7 @@ type Service struct {
 	info      *PairInfo
 	answers   map[string]chan bool // by requesting endpoint
 	dialing   map[string]bool
-	links     map[string]*link // live editing, by peer
+	links     map[string]*link // by peer
 }
 
 // Start returns at once; the endpoint binds in the background.
@@ -105,7 +110,7 @@ func Start(options Options) *Service {
 
 func (s *Service) run() {
 	defer s.running.Done()
-	transport, err := s.options.Bind(s.ctx, s.options.Identity.SecretKey, alpnPair)
+	transport, err := s.options.Bind(s.ctx, s.options.Identity.SecretKey, alpnPair, alpnSync)
 	if err != nil {
 		if s.ctx.Err() == nil {
 			slog.Error("p2p: network unavailable", "error", err)
@@ -116,6 +121,7 @@ func (s *Service) run() {
 	defer transport.Close()
 	s.mu.Lock()
 	s.transport = transport
+	s.startLinksLocked()
 	s.mu.Unlock()
 	s.publishPairCode()
 	s.running.Go(func() { transport.WatchTicket(s.ctx, s.publishPairCode) })
@@ -167,6 +173,7 @@ func (s *Service) SetPeers(peers []Peer) {
 			delete(s.links, id)
 		}
 	}
+	s.startLinksLocked()
 }
 
 // SetToken publishes a new pair code; codes with the old token stop working.
@@ -311,15 +318,13 @@ func (s *Service) serve(attempt Attempt) error {
 	switch packet.Kind {
 	case "PairRequest":
 		return s.answerPair(conn, stream, packet, known)
-	case "CrdtUpdate", "Awareness":
+	case "IdentifiedCrdt", "Awareness":
 		return s.receiveLive(conn, stream, packet)
-	case "Request":
-		return s.answerState(conn, stream, packet)
-	case "Manifest":
-		return s.checkManifest(conn, stream, packet)
+	case "Catalog":
+		return s.serveSync(conn, stream, packet)
 	}
 	conn.Close(1, "unsupported")
-	return errors.New("sync is not implemented yet: " + packet.Kind)
+	return errors.New("unsupported packet: " + packet.Kind)
 }
 
 func (s *Service) answerPair(conn Conn, stream Stream, packet Packet, known bool) error {
@@ -412,6 +417,7 @@ func (s *Service) addPeer(peer Peer) {
 	} else {
 		s.peers = append(s.peers, peer)
 	}
+	s.startLinksLocked()
 	s.mu.Unlock()
 	if err := s.options.Store.SavePeer(s.options.Identity.VaultID, peer); err != nil {
 		// It works until the app closes, then it must be paired again.
