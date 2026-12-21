@@ -1,0 +1,217 @@
+package p2p
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/tmc/go-iroh/dns"
+	"github.com/tmc/go-iroh/endpointticket"
+	"github.com/tmc/go-iroh/iroh"
+	"github.com/tmc/go-iroh/key"
+	"github.com/tmc/go-iroh/relay"
+)
+
+// How often the interface list is compared, so Wi-Fi, VPN and cable changes
+// reach the ticket and NAT traversal.
+const localAddrInterval = 15 * time.Second
+
+type irohTransport struct {
+	endpoint  *iroh.Endpoint
+	publisher *iroh.PkarrPublisher
+	stop      context.CancelFunc
+}
+
+// BindIroh starts an endpoint on the public iroh relays and discovery service,
+// the same ones the Rust app uses.
+func BindIroh(ctx context.Context, secret [32]byte, alpns ...string) (Transport, error) {
+	secretKey := key.NewSecretKey(secret)
+	publisher, err := iroh.N0PkarrPublisher(secretKey, nil)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := iroh.N0PkarrResolver(nil)
+	if err != nil {
+		_ = publisher.Close()
+		return nil, err
+	}
+	lookup := &iroh.AddressLookupServices{}
+	lookup.AddPublisher(publisher)
+	lookup.AddResolver(resolver)
+	lookup.AddResolver(iroh.N0DNSAddressLookup(nil))
+	endpoint, err := iroh.Bind(ctx,
+		iroh.WithSecretKey(secretKey),
+		iroh.WithALPNs(alpns...),
+		iroh.WithRelayMode(relay.ModeDefault()),
+		iroh.WithAddressLookup(lookup),
+	)
+	if err != nil {
+		_ = publisher.Close()
+		return nil, err
+	}
+	background, stop := context.WithCancel(context.Background())
+	t := &irohTransport{endpoint: endpoint, publisher: publisher, stop: stop}
+	advertised := t.advertiseLocal(nil)
+	go func() {
+		ticker := time.NewTicker(localAddrInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-background.Done():
+				return
+			case <-ticker.C:
+				advertised = t.advertiseLocal(advertised)
+			}
+		}
+	}()
+	// go-iroh leaves publishing to the application.
+	go func() {
+		for addr := range endpoint.WatchAddr().Stream(background) {
+			lookup.Publish(dns.EndpointDataFromAddr(addr))
+		}
+	}()
+	return t, nil
+}
+
+// BindLoopback is an endpoint only this machine can reach, for tests.
+func BindLoopback(ctx context.Context, secret [32]byte, alpns ...string) (Transport, error) {
+	endpoint, err := iroh.Bind(ctx,
+		iroh.WithSecretKey(key.NewSecretKey(secret)),
+		iroh.WithALPNs(alpns...),
+		iroh.WithBindAddr(netip.MustParseAddrPort("127.0.0.1:0")),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &irohTransport{endpoint: endpoint, stop: func() {}}, nil
+}
+
+// advertiseLocal offers the addresses of this machine's interfaces, so devices
+// on one network connect without a relay. It returns the set now advertised.
+func (t *irohTransport) advertiseLocal(previous map[netip.AddrPort]bool) map[netip.AddrPort]bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return previous
+	}
+	current := localCandidates(addrs, t.endpoint.LocalAddr().Port())
+	changed := false
+	for addr := range current {
+		if !previous[addr] {
+			t.endpoint.AddExternalAddr(addr)
+			changed = true
+		}
+	}
+	for addr := range previous {
+		if !current[addr] {
+			t.endpoint.RemoveExternalAddr(addr)
+			changed = true
+		}
+	}
+	if changed && previous != nil {
+		t.endpoint.NetworkChange()
+	}
+	return current
+}
+
+func localCandidates(addrs []net.Addr, port uint16) map[netip.AddrPort]bool {
+	out := map[netip.AddrPort]bool{}
+	for _, addr := range addrs {
+		network, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip, ok := netip.AddrFromSlice(network.IP)
+		if ip = ip.Unmap(); ok && ip.IsGlobalUnicast() {
+			out[netip.AddrPortFrom(ip, port)] = true
+		}
+	}
+	return out
+}
+
+func (t *irohTransport) ID() string     { return t.endpoint.ID().String() }
+func (t *irohTransport) Ticket() string { return endpointticket.Encode(t.endpoint.Addr()) }
+
+func (t *irohTransport) WatchTicket(ctx context.Context, changed func()) {
+	for range t.endpoint.WatchAddr().Stream(ctx) {
+		changed()
+	}
+}
+
+func (t *irohTransport) Dial(ctx context.Context, ticket, alpn string) (Conn, error) {
+	addr, err := endpointticket.Decode(ticket)
+	if err != nil {
+		return nil, ErrInvalidAddress
+	}
+	conn, err := t.endpoint.Connect(ctx, addr, alpn)
+	if err != nil {
+		return nil, err
+	}
+	return irohConn{conn}, nil
+}
+
+func (t *irohTransport) Accept(ctx context.Context) (Attempt, error) {
+	incoming, err := t.endpoint.AcceptIncoming(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return irohAttempt{incoming}, nil
+}
+
+func (t *irohTransport) Close() error {
+	t.stop()
+	if t.publisher != nil {
+		_ = t.publisher.Close()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return t.endpoint.Shutdown(ctx)
+}
+
+// ticketID is the endpoint a ticket names.
+func ticketID(ticket string) (string, error) {
+	addr, err := endpointticket.Decode(ticket)
+	if err != nil {
+		return "", ErrInvalidAddress
+	}
+	return addr.ID.String(), nil
+}
+
+type irohAttempt struct{ incoming *iroh.Incoming }
+
+func (a irohAttempt) Handshake(ctx context.Context) (Conn, error) {
+	accepting, err := a.incoming.Accept()
+	if err != nil {
+		return nil, err
+	}
+	conn, err := accepting.Connection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return irohConn{conn}, nil
+}
+
+type irohConn struct{ conn *iroh.Conn }
+
+func (c irohConn) RemoteID() string      { return c.conn.RemoteID().String() }
+func (c irohConn) ALPN() string          { return c.conn.ALPN() }
+func (c irohConn) Done() <-chan struct{} { return c.conn.Context().Done() }
+func (c irohConn) Close(code uint64, reason string) {
+	_ = c.conn.CloseWithError(code, reason)
+}
+
+func (c irohConn) OpenStream(ctx context.Context) (Stream, error) {
+	stream, err := c.conn.OpenStreamSync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+func (c irohConn) AcceptStream(ctx context.Context) (Stream, error) {
+	stream, err := c.conn.AcceptStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}

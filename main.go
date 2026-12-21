@@ -14,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"lownotes/internal/backend"
+	"lownotes/internal/p2p"
 )
 
 //go:embed all:build
@@ -24,7 +25,12 @@ var assets embed.FS
 type Bridge struct{ app *backend.App }
 
 func (b *Bridge) Invoke(command string, args json.RawMessage) (any, error) {
-	return b.app.Invoke(command, args)
+	result, err := b.app.Invoke(command, args)
+	if result == nil {
+		// Wails sends a bare nil as {}, which the interface takes for a value.
+		result = json.RawMessage("null")
+	}
+	return result, err
 }
 
 type host struct {
@@ -88,6 +94,7 @@ func main() {
 		Services:    []application.Service{application.NewService(bridge)},
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Windows:     application.WindowsOptions{},
+		OnShutdown:  func() { bridge.app.StopNetwork() },
 	})
 	h.app = app
 	bridge.app = backend.New(h)
@@ -107,6 +114,7 @@ func main() {
 		URL:              "/",
 	})
 
+	go bridge.app.StartNetwork(p2p.BindIroh)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

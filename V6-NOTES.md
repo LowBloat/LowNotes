@@ -68,10 +68,30 @@ and start `bin/LowNotes.exe`. Without `LOWNOTES_CONFIG_DIR` the settings live in
   moving CRDT state, `errors.targetExists`, delete, late update refused (`errors.noteNotFound`), undo,
   preferences persisted without API keys, path escape / hidden path errors, stubs, reload from disk.
 
+## P2P phase 1: pairing (2026-12-21)
+
+- `internal/p2p/`: `Transport` interface (`transport.go`), go-iroh behind it (`iroh.go`, the only file
+  that imports it), packet framing (`packet.go`), codes and identity checks (`pairing.go`), service
+  (`service.go`). `internal/backend/network.go` connects it to the settings and commands.
+- Secrets moved out of `settings.json` to the OS credential store (`credentials.go`), under the service
+  `dev.lowbloat.lownotes.v6`. Entries of v0.5 (`dev.lowbloat.lownotes`) are read but never deleted.
+- Differences from Rust: the dialer accepts only the identity proven by the connection (Rust saves the
+  one written in the answer); pairing again refreshes the saved address; the refusal and timeout
+  messages reach the interface instead of a generic failure; the requester is saved before the
+  responder waits for the connection to close.
+- Verified with `../spikes/pairing-interop`: `run.ts` pairs the real v0.5.4 app with this backend in both
+  directions, and opens a copy of its settings with the same identity; `gui.ts` accepts a request in
+  the real window. `cmd/headless` is the backend without a window, used by both.
+- Synchronization is refused: a paired v0.5 device sees a failed sync until phase 2 and 3.
+- `bin/LowNotes.exe` is now 34,534,400 bytes (+5.6 MB).
+- Not verified: two networks behind NAT, macOS and Linux at run time (they only type-check).
+- Damaged `settings.json` still falls back to defaults, which loses the vault identity. The Rust app
+  recovers it from a backup; port that before using real vaults.
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): P2P sync, catalog identities and structural recovery, note
-  transactions, history/retention, OS credential store, MCP, updater, SQLite image store and local
+- Out of scope per the spec (stubbed): P2P synchronization (pairing works, see below), catalog identities and structural recovery, note
+  transactions, history/retention, MCP, updater, SQLite image store and local
   images (`convertFileSrc` points at an unserved path), AI/RAG/web search, export, "Open with",
   tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
 - No Content-Security-Policy: Tauri injected one from `tauri.conf.json`; Wails serves assets without

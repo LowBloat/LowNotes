@@ -6,16 +6,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"lownotes/internal/p2p"
 )
 
 // Field names mirror AppSettings in src-tauri/src/config.rs (v0.5.4), so a
 // settings.json written by either app reads in the other.
 
-type PeerConfig struct {
-	Name       string `json:"name"`
-	EndpointID string `json:"endpoint_id"`
-	Ticket     string `json:"ticket"`
-}
+type PeerConfig = p2p.Peer
 
 type VaultConfig struct {
 	ID               string       `json:"id"`
@@ -26,6 +24,8 @@ type VaultConfig struct {
 	Peers            []PeerConfig `json:"peers"`
 	CollapsedFolders []string     `json:"collapsed_folders"`
 	Missing          bool         `json:"missing,omitempty"`
+	// Its secrets exist but the credential store did not return them.
+	CredentialsLocked bool `json:"credentials_locked,omitempty"`
 }
 
 type AiProviderConfig struct {
@@ -96,6 +96,10 @@ type AppSettings struct {
 	ContextMenu              bool                  `json:"context_menu"`
 	SkippedVersion           string                `json:"skipped_version"`
 	Mcp                      McpSettings           `json:"mcp"`
+
+	// Slots whose saved secret could not be read; their references are kept.
+	unavailable map[string]bool
+	file        string // where these settings were loaded from
 }
 
 func defaultAi() AiSettings {
@@ -162,15 +166,22 @@ func settingsFile() string { return filepath.Join(ConfigDir(), "settings.json") 
 
 func loadSettings() AppSettings {
 	settings := defaultSettings()
-	data, err := os.ReadFile(settingsFile())
+	settings.file = settingsFile()
+	data, err := os.ReadFile(settings.file)
 	if err != nil {
 		return settings
 	}
 	// Unmarshal over the defaults: missing fields keep the Rust defaults.
 	if json.Unmarshal(data, &settings) != nil {
-		return defaultSettings()
+		file := settings.file
+		settings = defaultSettings()
+		settings.file = file
+		return settings
 	}
-	settings.CredentialError = ""
+	if settings.CredentialRefs == nil {
+		settings.CredentialRefs = map[string]string{}
+	}
+	settings.hydrate()
 	if settings.Vaults == nil {
 		settings.Vaults = []VaultConfig{}
 	}
@@ -180,12 +191,27 @@ func loadSettings() AppSettings {
 	return settings
 }
 
+// save moves new secrets to the credential store, then writes the settings
+// with references in their place.
 func (s *AppSettings) save() error {
-	data, err := json.MarshalIndent(s, "", "  ")
+	public, stale, err := s.storeSecrets()
 	if err != nil {
 		return err
 	}
-	return writeAtomic(settingsFile(), data)
+	data, err := json.MarshalIndent(public, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeAtomic(s.file, data); err != nil {
+		return err
+	}
+	s.CredentialRefs = public.CredentialRefs
+	s.CredentialStorageVersion = public.CredentialStorageVersion
+	// Only once nothing names them.
+	for _, reference := range stale {
+		_ = credentials.Delete(reference)
+	}
+	return nil
 }
 
 func (s *AppSettings) activeVault() *VaultConfig {
@@ -202,6 +228,7 @@ func (s *AppSettings) activeVault() *VaultConfig {
 
 func (v VaultConfig) forFrontend() VaultConfig {
 	public := v
+	public.Missing = false
 	public.SecretKey = ""
 	public.PairingToken = ""
 	public.Peers = append([]PeerConfig{}, v.Peers...)

@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
+
+	"lownotes/internal/p2p"
 )
 
 // Host is what the backend needs from the desktop runtime.
@@ -26,6 +29,10 @@ type App struct {
 	settings AppSettings
 	crdt     *crdtManager
 	host     Host
+
+	netMu   sync.Mutex // serializes network restarts; taken before mu
+	bind    p2p.BindFunc
+	network atomic.Pointer[p2p.Service]
 }
 
 func New(host Host) *App {
@@ -48,10 +55,10 @@ func (b bytesJSON) MarshalJSON() ([]byte, error) {
 }
 
 type initialState struct {
-	Settings    AppSettings  `json:"settings"`
-	ActiveVault *VaultConfig `json:"active_vault"`
-	Items       []VaultItem  `json:"items"`
-	PairInfo    any          `json:"pair_info"`
+	Settings    AppSettings   `json:"settings"`
+	ActiveVault *VaultConfig  `json:"active_vault"`
+	Items       []VaultItem   `json:"items"`
+	PairInfo    *p2p.PairInfo `json:"pair_info"`
 }
 
 type handler func(a *App, raw json.RawMessage) (any, error)
@@ -120,7 +127,7 @@ func (a *App) initialState() (any, error) {
 			return nil, err
 		}
 	}
-	return initialState{Settings: settings, ActiveVault: active, Items: items}, nil
+	return initialState{Settings: settings, ActiveVault: active, Items: items, PairInfo: a.pairInfo()}, nil
 }
 
 // update changes settings under the lock and saves them; on failure the
@@ -128,15 +135,13 @@ func (a *App) initialState() (any, error) {
 func (a *App) update(change func(s *AppSettings) error) (any, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	previous, _ := json.Marshal(a.settings)
-	if err := change(&a.settings); err != nil {
-		return nil, err
+	previous := a.settings.clone()
+	err := change(&a.settings)
+	if err == nil {
+		err = a.settings.save()
 	}
-	if err := a.settings.save(); err != nil {
-		var restored AppSettings
-		if json.Unmarshal(previous, &restored) == nil {
-			a.settings = restored
-		}
+	if err != nil {
+		a.settings = previous
 		return nil, err
 	}
 	return nil, nil
@@ -171,7 +176,6 @@ var commands map[string]handler
 
 func init() {
 	notPorted := reject("not ported")
-	noP2P := reject("errors.p2pNotStarted")
 	ok := value(nil)
 	commands = map[string]handler{
 		// Window and shell.
@@ -234,9 +238,16 @@ func init() {
 		// Vaults.
 		"get_app_state": cmd(func(a *App, _ struct{}) (any, error) { return a.initialState() }),
 		"retry_credentials": cmd(func(a *App, _ struct{}) (any, error) {
-			a.mu.RLock()
-			defer a.mu.RUnlock()
-			return a.settings.forFrontend(), nil
+			a.mu.Lock()
+			a.settings.hydrate()
+			locked := a.settings.CredentialError
+			public := a.settings.forFrontend()
+			a.mu.Unlock()
+			if locked != "" {
+				return nil, cmdError(locked)
+			}
+			a.restartNetwork()
+			return public, nil
 		}),
 		"select_vault": cmd(func(a *App, args struct{ PathStr string }) (any, error) {
 			if info, err := os.Stat(args.PathStr); err != nil || !info.IsDir() {
@@ -259,6 +270,7 @@ func init() {
 			}); err != nil {
 				return nil, err
 			}
+			a.restartNetwork()
 			return a.initialState()
 		}),
 		"create_vault": cmd(func(a *App, args struct {
@@ -281,6 +293,7 @@ func init() {
 			}); err != nil {
 				return nil, err
 			}
+			a.restartNetwork()
 			return a.initialState()
 		}),
 		"forget_vault": cmd(func(a *App, args struct{ VaultID string }) (any, error) {
@@ -301,6 +314,7 @@ func init() {
 			}); err != nil {
 				return nil, err
 			}
+			a.restartNetwork()
 			return a.initialState()
 		}),
 		"save_collapsed_folders": cmd(func(a *App, args struct {
@@ -573,14 +587,30 @@ func init() {
 		"get_update_policy": value(map[string]any{
 			"channel": "portable", "can_install": false, "updater_target": nil,
 		}),
-		"check_external_update":        value(nil),
-		"network_get_pair_info":        value(nil),
-		"network_broadcast_awareness":  ok,
-		"network_sync_now":             noP2P,
-		"network_request_pair":         noP2P,
-		"network_answer_pair":          noP2P,
-		"network_regenerate_pair_code": noP2P,
-		"network_remove_peer":          noP2P,
+		"check_external_update": value(nil),
+		// P2P. Synchronization itself is not ported yet, only pairing.
+		"network_get_pair_info":       cmd(func(a *App, _ struct{}) (any, error) { return a.waitPairInfo(), nil }),
+		"network_broadcast_awareness": ok,
+		"network_sync_now": cmd(func(a *App, _ struct{}) (any, error) {
+			return a.service(func(*p2p.Service) error { return cmdError("not ported") })
+		}),
+		"network_request_pair": cmd(func(a *App, args struct{ PairCode string }) (any, error) {
+			invite, err := p2p.DecodePairCode(args.PairCode)
+			if err != nil {
+				return nil, err
+			}
+			return a.service(func(s *p2p.Service) error { return s.RequestPair(invite) })
+		}),
+		"network_answer_pair": cmd(func(a *App, args struct {
+			RequestID string
+			Accept    bool
+		}) (any, error) {
+			return a.service(func(s *p2p.Service) error { s.AnswerPair(args.RequestID, args.Accept); return nil })
+		}),
+		"network_regenerate_pair_code": cmd(func(a *App, _ struct{}) (any, error) { return a.regeneratePairCode() }),
+		"network_remove_peer": cmd(func(a *App, args struct{ EndpointID string }) (any, error) {
+			return a.removePeer(args.EndpointID)
+		}),
 		"history_list": value(map[string]any{
 			"note": nil, "versions": []any{}, "trash": []any{},
 			"retention": map[string]any{"versions_days": nil, "trash_days": nil},
