@@ -57,7 +57,11 @@ export async function runBenchIfEnabled(paintedAt: number): Promise<void> {
   }
   if (!config) return;
 
-  const report: Record<string, unknown> = { runtime: config.runtime, painted_ms: +paintedAt.toFixed(1) };
+  const report: Record<string, unknown> = {
+    runtime: config.runtime,
+    painted_ms: +paintedAt.toFixed(1),
+    painted_epoch_ms: Math.round(performance.timeOrigin + paintedAt),
+  };
   try {
     // The external harness samples idle memory and CPU during this delay.
     await new Promise((resolve) => setTimeout(resolve, config.delay_ms));
