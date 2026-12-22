@@ -21,6 +21,7 @@ import plistlib
 import shutil
 import subprocess
 import tarfile
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "bin" / "packages"
@@ -35,6 +36,10 @@ DESCRIPTION = (
 )
 # Go 1.27 does not run on an older macOS.
 MACOS_MINIMUM = "13.0"
+
+# What starts an AppImage, in the version that Wails 3.1.0 wants.
+RUNTIME = "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
+RUNTIME_SHA256 = "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
 
 
 def run(*command, cwd=ROOT, **environment):
@@ -162,6 +167,22 @@ def linux(test):
         publish(stage / f"package.{name.split('.', 1)[1]}", f"LowNotes-{VERSION}-{name}")
 
 
+def appimage_runtime(folder):
+    """Puts the runtime where Wails looks for it. Wails would get it from the API of GitHub, which
+    refuses an address that asks too often. It still does when this fails."""
+    try:
+        with urllib.request.urlopen(RUNTIME, timeout=60) as response:
+            data = response.read()
+    except OSError as error:
+        print("AppImage runtime: left to Wails:", error, flush=True)
+        return
+    if hashlib.sha256(data).hexdigest() != RUNTIME_SHA256:
+        print("AppImage runtime: left to Wails: another version was published", flush=True)
+        return
+    folder.mkdir(parents=True)
+    (folder / f"runtime-{RUNTIME_SHA256}").write_bytes(data)
+
+
 def appimage(test):
     """Wails adds the GTK and WebKit of this Linux, and the runtime of AppImage, which it downloads and checks."""
     stage = clean(STAGE / "appimage")
@@ -175,6 +196,7 @@ def appimage(test):
     for folder in ["usr/lib/x86_64-linux-gnu", "usr/share/glib-2.0/schemas", "etc/alternatives"]:
         shutil.copytree(Path("/") / folder, stage / "system" / folder, symlinks=True, ignore=shutil.ignore_patterns("*.a"))
     (stage / "wails.yaml").write_text(json.dumps(appimage_config(), indent=2), encoding="utf-8")
+    appimage_runtime(stage / ".wails/tools/appimage/amd64")
     # "generate appimage" does not know a program that loads GTK by itself, as ours does.
     # The one that does is still an experiment in Wails 3.1.
     run("wails3", "build", "-skip-build", "-targets", "linux/amd64", "-formats", "appimage",
