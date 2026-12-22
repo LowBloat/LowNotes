@@ -289,7 +289,7 @@ func (s *Service) sendNext(id string, l *link, conn *liveConn) (bool, error) {
 		}
 		err = s.sendLive(l, conn, id, note, "IdentifiedCrdt", noteEdit{entry, note, base64.StdEncoding.EncodeToString(state)})
 		if errors.Is(err, errSendTooLarge) {
-			slog.Warn("p2p: a note is too large to send")
+			slog.Warn("p2p: a note is too large to send", "note", note)
 			err = nil
 		}
 		return true, err

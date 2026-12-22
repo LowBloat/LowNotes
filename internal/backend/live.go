@@ -114,7 +114,7 @@ func (f *files) manifest(manifest p2p.Manifest) error {
 		if !known || note.stamp != stamp || stamp[2] == 0 {
 			open := f.docs[e.path] != nil
 			if _, err := f.noteDoc(e.path); err != nil {
-				slog.Warn("sync: a note cannot be read and stays out", "error", err)
+				slog.Warn("sync: a note cannot be read and stays out", "note", e.path, "error", err)
 				continue
 			}
 			if !open {
@@ -132,7 +132,7 @@ func (f *files) manifest(manifest p2p.Manifest) error {
 			f.listed[e.path] = note
 		}
 		if max(note.text.Size, note.state.Size) > p2p.MaxFileBytes {
-			slog.Warn("sync: a note is too large to send")
+			slog.Warn("sync: a note is too large to send", "note", e.path)
 			continue
 		}
 		add(note.text)

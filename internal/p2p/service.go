@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"lownotes/internal/diagnostics"
 )
 
 const (
@@ -287,7 +289,7 @@ func (s *Service) dialPair(transport Transport, invite Invite) error {
 func safely(run func() error) (err error) {
 	defer func() {
 		if cause := recover(); cause != nil {
-			slog.Error("p2p: internal error", "panic", cause, "stack", string(debug.Stack()))
+			slog.Error("p2p: internal error", "panic", diagnostics.Cause(cause), "stack", string(debug.Stack()))
 			err = errors.New("internal error")
 		}
 	}()

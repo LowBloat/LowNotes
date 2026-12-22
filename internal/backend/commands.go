@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"lownotes/internal/diagnostics"
 	"lownotes/internal/p2p"
 )
 
@@ -51,6 +53,8 @@ type App struct {
 	mcp mcpService
 
 	updates foundUpdates
+
+	failures sync.Map // the last one of each command
 
 	netMu   sync.Mutex // serializes network restarts; taken before mu
 	bind    p2p.BindFunc
@@ -101,7 +105,20 @@ func (a *App) Invoke(name string, raw json.RawMessage) (any, error) {
 		return nil, fmt.Errorf("unknown command %s", name)
 	}
 	result, err := run(a, raw)
+	a.logFailure(name, err)
 	return result, wrap(err)
+}
+
+// logFailure writes why a command failed, once while it goes on failing the same
+// way: looking for updates without a network is tried every minute.
+func (a *App) logFailure(command string, err error) {
+	reason := ""
+	if err != nil {
+		reason = err.Error()
+	}
+	if last, _ := a.failures.Swap(command, reason); err != nil && last != reason {
+		slog.Warn("a command failed", "command", command, "error", err)
+	}
 }
 
 // open returns the one object that may touch a vault's files.
@@ -346,7 +363,10 @@ func init() {
 			return nil, showInFileManager(runtime.GOOS, target, true).Start()
 		}),
 		"open_log_folder": cmd(func(a *App, _ struct{}) (any, error) {
-			return nil, showInFileManager(runtime.GOOS, ConfigDir(), false).Start()
+			if err := os.MkdirAll(diagnostics.Folder(), 0o700); err != nil {
+				return nil, err
+			}
+			return nil, showInFileManager(runtime.GOOS, diagnostics.Folder(), false).Start()
 		}),
 
 		// Bench harness.

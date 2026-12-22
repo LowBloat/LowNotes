@@ -154,7 +154,7 @@ func (s *Service) syncWith(id string, l *link) {
 		s.finishSync(id, name, changed, copied)
 		return
 	}
-	slog.Warn("p2p: synchronization failed", "error", err)
+	slog.Warn("p2p: synchronization failed", "device", name, "error", err)
 	tell := false
 	s.withLink(id, func(l *link) {
 		// The first time may be a file that changed on the way.

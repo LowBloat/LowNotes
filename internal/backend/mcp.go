@@ -25,6 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"lownotes/internal/diagnostics"
 	"lownotes/internal/mcplink"
 )
 
@@ -402,7 +403,7 @@ func (a *App) mcpRead(tool string, read func(v activeVault) (size int, err error
 	started, size := time.Now(), 0
 	defer func() {
 		if cause := recover(); cause != nil {
-			slog.Error("mcp: a request was abandoned", "tool", tool, "stack", string(debug.Stack()))
+			slog.Error("mcp: a request was abandoned", "tool", tool, "panic", diagnostics.Cause(cause), "stack", string(debug.Stack()))
 			err = errors.New("internal error")
 		}
 		if err != nil {

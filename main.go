@@ -6,11 +6,12 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"lownotes/internal/backend"
+	"lownotes/internal/diagnostics"
 	"lownotes/internal/local"
 	"lownotes/internal/p2p"
 	"lownotes/internal/updates"
@@ -211,6 +213,7 @@ func main() {
 		return // both would write the same settings and use the same identities
 	}
 	h, bridge := &host{}, &Bridge{}
+	wailsLog := diagnostics.Setup()
 	ready := make(chan struct{})
 	// This ends the process when LowNotes is already open, before it touches any
 	// setting or note.
@@ -219,12 +222,14 @@ func main() {
 		Description: "Local-first Markdown notes",
 		Services:    []application.Service{application.NewService(bridge)},
 		Assets:      application.AssetOptions{Handler: content(bridge)},
+		Logger:      wailsLog,
 		Windows:     application.WindowsOptions{WebviewUserDataPath: filepath.Join(local.DataDir(), "webview")},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		OnShutdown: func() {
 			h.quitting.Store(true)
 			bridge.app.StopMcp()
 			bridge.app.StopNetwork()
+			slog.Info("LowNotes ended")
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: instanceID(),
@@ -240,6 +245,7 @@ func main() {
 	if err := json.Unmarshal(packageJSON, &about); err == nil {
 		backend.Version = about.Version
 	}
+	slog.Info("LowNotes started", "version", backend.Version, "system", runtime.GOOS+"/"+runtime.GOARCH)
 	bridge.app = backend.New(h)
 
 	// Frameless, maximized and hidden until the themed page asks to be shown.
@@ -277,6 +283,7 @@ func main() {
 	go bridge.app.StartMcp()
 	go updates.RemoveLeftovers()
 	if err := app.Run(); err != nil {
-		log.Fatal(err)
+		slog.Error("LowNotes cannot run", "error", err)
+		os.Exit(1)
 	}
 }

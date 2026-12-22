@@ -570,7 +570,7 @@ func (f *files) linksOf(path string) *noteLinks {
 	}
 	content, err := readNoteFile(f.root, path)
 	if err != nil {
-		slog.Warn("links: a note cannot be read", "error", err)
+		slog.Warn("links: a note cannot be read", "note", path, "error", err)
 		f.scanned[path] = nil
 		return nil
 	}
@@ -619,7 +619,7 @@ func (f *files) maintain(path string, change func(doc *crdt.Doc) (*crdt.Doc, err
 	}
 	doc, _, err := f.loadDoc(path)
 	if err != nil {
-		slog.Warn("links: a note cannot be read", "error", err)
+		slog.Warn("links: a note cannot be read", "note", path, "error", err)
 		return nil, nil
 	}
 	next, err := change(doc)
@@ -637,7 +637,7 @@ func (f *files) maintain(path string, change func(doc *crdt.Doc) (*crdt.Doc, err
 			}
 			f.docs[path] = next
 		} else if len(content) > maxNoteBytes {
-			slog.Warn("links: a note is too large to follow a rename")
+			slog.Warn("links: a note is too large to follow a rename", "note", path)
 			return nil, nil
 		} else if err := f.commitAs(path, next, state); err != nil {
 			return nil, err

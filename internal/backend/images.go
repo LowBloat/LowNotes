@@ -124,7 +124,7 @@ func (s *imageStore) load(name string) ([]byte, error) {
 	}
 	if err := checkImage(name, data); err != nil {
 		// Out of the way, so that another device can send it again.
-		slog.Warn("images: a picture is damaged and was set aside")
+		slog.Warn("images: a picture is damaged and was set aside", "picture", name)
 		_ = renamePath(s.path(name), s.path(name)+".damaged")
 		return nil, err
 	}

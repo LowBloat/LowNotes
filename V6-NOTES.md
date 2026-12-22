@@ -362,6 +362,20 @@ a computer, macOS and Linux at run time, including the content policy on their o
   `handover_test.go.txt` (a test added with `-overlay`): v0.5.4 is asked to open the folder. Not tried: the button of
   v0.5's updater itself, as its address and key are fixed in the program; Linux and macOS, which have no packages of v6.
 
+## Diagnostic log (2026-12-22)
+
+- `internal/diagnostics`: port of `logging.rs`. `logs/lownotes.log` beside the conversations with the assistant
+  (`local.DataDir`), so a published build goes on with the file of v0.5. 2 MiB and three older files.
+  `LOWNOTES_LOG=debug` tells more about LowNotes; from the libraries there are only warnings and errors.
+- Different from v0.5: the size is kept while LowNotes runs too, not only at the start; a crash of Go is written with
+  its stack; there is a line for the end, for the failed commands (once while they go on failing the same way) and
+  for each recovered file. The format is the one of `slog`.
+- What must not be there: of a network error only the host stays, as the rest of the address may have a search or a
+  key; of a panic only its type, unless it is of the Go runtime. **Never give Wails a more detailed logger**: at the
+  debug level it writes the arguments and results of every command, with notes and keys.
+- Tests: `diagnostics_test.go` (one crashes a process of its own) and `gui-log.ts` in the spikes folder: notes, keys,
+  prompts and searches do not appear, in detail either. Not tried: Linux and macOS.
+
 ## Not done, incomplete or different from the Rust app
 
 - **Windows Defender blocks the published `lownotes-mcp.exe`** (2026-12-22, `Trojan:Win32/Bearfoos.A!ml`, a verdict of
@@ -369,7 +383,6 @@ a computer, macOS and Linux at run time, including the content policy on their o
   is not blocked, `go mod verify` passes and its only dependencies are go-winio, wincred, go-keyring and x/sys, so a
   false positive is likely, not proven. While it lasts, `wails3 task release` fails here. Nothing was excluded from
   the scan. Before publishing: sign the programs and send the file to Microsoft for analysis.
-- No log file is written yet: "Open log folder" shows the settings folder.
 - Out of scope per the spec (stubbed): macOS menu bar.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.

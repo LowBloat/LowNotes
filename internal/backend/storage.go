@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -193,6 +194,11 @@ func reportRecovery(path string, recovered bool) {
 	defer notices.Unlock()
 	if notice := (recoveryNotice{path, recovered}); !slices.Contains(notices.list, notice) {
 		notices.list = append(notices.list, notice)
+		if recovered {
+			slog.Warn("storage: recovered, or kept a copy", "path", path)
+		} else {
+			slog.Error("storage: could not recover", "path", path)
+		}
 	}
 }
 

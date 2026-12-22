@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 
 	"github.com/reearth/ygo/crdt"
+
+	"lownotes/internal/diagnostics"
 )
 
 // openVault is the only way to a vault's files. One change runs at a time: a
@@ -70,7 +72,7 @@ func (v *openVault) do(change func(f *files) error) (err error) {
 	defer v.mu.Unlock()
 	defer func() {
 		if cause := recover(); cause != nil {
-			slog.Error("vault: a change was abandoned", "panic", cause, "stack", string(debug.Stack()))
+			slog.Error("vault: a change was abandoned", "panic", diagnostics.Cause(cause), "stack", string(debug.Stack()))
 			err = errors.New("internal error")
 		}
 	}()
