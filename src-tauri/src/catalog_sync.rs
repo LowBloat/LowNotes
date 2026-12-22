@@ -809,10 +809,27 @@ fn materialize(
     })?;
     hook(5)?;
     let bindings = structural::load_paths(root)?;
+    let resolved = planned.resolve()?;
+    // Staging a folder takes everything on disk below it. An entry that keeps
+    // its path below a folder that leaves (its parent is now another folder
+    // with the same path) must be staged first and placed again.
+    let leaving: BTreeSet<&str> = resolved
+        .iter()
+        .filter(|(_, entry)| entry.is_dir)
+        .filter_map(|(id, entry)| {
+            let old = bindings.paths.get(id)?;
+            (entry.deleted() || old != &entry.path).then_some(old.as_str())
+        })
+        .collect();
     let mut items = Vec::new();
-    for (id, entry) in planned.resolve()? {
+    for (id, entry) in resolved {
         if let Some(old) = bindings.paths.get(&id) {
-            if !entry.deleted() && old == &entry.path {
+            let inside_leaving = Path::new(old)
+                .ancestors()
+                .skip(1)
+                .filter_map(Path::to_str)
+                .any(|folder| leaving.contains(folder));
+            if !entry.deleted() && old == &entry.path && !inside_leaving {
                 continue;
             }
             if !root.join(old).exists() {
@@ -1687,6 +1704,113 @@ mod tests {
             "external recreation"
         );
         assert!(has_restorable(root.path()).unwrap());
+    }
+    #[test]
+    fn notes_stay_when_their_folder_leaves_and_another_takes_its_path() {
+        // The folder that held the notes is deleted, or renamed to "h".
+        for renamed in [false, true] {
+            let a = tempfile::tempdir().unwrap();
+            let base = tempfile::tempdir().unwrap();
+            let manager = CrdtManager::new();
+            for (path, text) in [("f/n.md", "note\n"), ("f/sub/m.md", "nested\n")] {
+                for root in [a.path(), base.path()] {
+                    let file = root.join(path);
+                    fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    fs::write(file, text).unwrap();
+                }
+            }
+            fs::write(base.path().join("f/picture.png"), [0, 1, 255]).unwrap();
+            let snapshot = prepare(a.path(), &manager, "a").unwrap();
+            merge(base.path(), &manager, &snapshot, "b").unwrap();
+            // An edit that has not reached the other device yet.
+            manager
+                .replace_note_text(base.path(), "f/n.md", "note\nlocal edit\n")
+                .unwrap();
+            let notes = [("f/n.md", "note\nlocal edit\n"), ("f/sub/m.md", "nested\n")];
+            let states = notes.map(|(path, _)| {
+                CrdtManager::new()
+                    .get_or_create_doc(base.path(), path)
+                    .unwrap()
+            });
+            let before = structural::load_paths(base.path()).unwrap().paths;
+            let id = |paths: &BTreeMap<String, String>, path: &str| {
+                let mut ids = paths.iter().filter(|(_, value)| *value == path);
+                let id = ids.next().unwrap().0.clone();
+                assert!(ids.next().is_none());
+                id
+            };
+
+            vault::create_folder(a.path(), "g").unwrap();
+            structural::rename(a.path(), "f/n.md", "g/n.md", &manager, "a").unwrap();
+            structural::rename(a.path(), "f/sub", "g/sub", &manager, "a").unwrap();
+            if renamed {
+                structural::rename(a.path(), "f", "h", &manager, "a").unwrap();
+            } else {
+                delete(a.path(), "f", &manager, "a").unwrap();
+            }
+            structural::rename(a.path(), "g", "f", &manager, "a").unwrap();
+            let remote = catalog::load(a.path()).unwrap();
+
+            // Interrupt the merge at every step until one round has no failure.
+            for stop in 0.. {
+                let case = format!("renamed {renamed}, stop {stop}");
+                let b = tempfile::tempdir().unwrap();
+                copy_tree(base.path(), b.path()).unwrap();
+                let steps = Cell::new(0);
+                let interrupted = merge_with_hook(b.path(), &manager, &remote, "b", |_| {
+                    if steps.replace(steps.get() + 1) == stop {
+                        bail!("injected failure")
+                    }
+                    Ok(())
+                })
+                .is_err();
+                recover_all(b.path(), &CrdtManager::new()).unwrap();
+                // Another round finds nothing left to do.
+                assert_eq!(merge(b.path(), &manager, &remote, "b").unwrap(), 0);
+
+                let after = structural::load_paths(b.path()).unwrap().paths;
+                assert_ne!(id(&before, "f"), id(&after, "f"), "{case}");
+                assert_eq!(id(&before, "f/sub"), id(&after, "f/sub"), "{case}");
+                for ((path, text), state) in notes.iter().zip(&states) {
+                    assert!(b.path().join(path).exists(), "{path} is gone: {case}");
+                    assert_eq!(&vault::read_note(b.path(), path).unwrap(), text, "{case}");
+                    assert_eq!(id(&before, path), id(&after, path), "{case}");
+                    // The same history: applying the old state adds no text.
+                    let doc = Doc::new();
+                    let current = CrdtManager::new()
+                        .get_or_create_doc(b.path(), path)
+                        .unwrap();
+                    for update in [&current, state] {
+                        doc.transact_mut()
+                            .apply_update(Update::decode_v1(update).unwrap())
+                            .unwrap();
+                    }
+                    assert_eq!(&doc_text(&doc), text, "{case}");
+                }
+                // The unlisted file follows the folder that held it.
+                assert!(!b.path().join("f/picture.png").exists(), "{case}");
+                if renamed {
+                    assert!(b.path().join("h/picture.png").exists(), "{case}");
+                    assert!(!b.path().join("h/n.md").exists(), "{case}");
+                } else {
+                    let trash = list_trash(b.path()).unwrap();
+                    assert_eq!(trash.len(), 1, "{case}");
+                    assert_eq!((trash[0].path.as_str(), trash[0].items), ("f", 1));
+                    let folder = b
+                        .path()
+                        .join(TRASH)
+                        .join(&trash[0].record_id)
+                        .join("items")
+                        .join(&trash[0].note_id);
+                    assert!(folder.join("picture.png").exists(), "{case}");
+                    assert!(!folder.join("n.md").exists(), "{case}");
+                    assert!(!folder.join("sub").exists(), "{case}");
+                }
+                if !interrupted {
+                    break;
+                }
+            }
+        }
     }
     #[test]
     #[ignore = "Isolated child process for structural abrupt-exit regression"]

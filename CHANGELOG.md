@@ -6,6 +6,9 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 
 ## [Unreleased]
 
+### Fixed
+- **Notes no longer leave with their old folder.** When another device moved the notes of a folder into a new one with the same name, and deleted or renamed the old folder, synchronizing took the notes along: into the trash, or into the renamed folder as duplicates. They now stay in place with their text and history.
+
 ## [0.5.4] - 2026-11-27
 
 ### Changed
