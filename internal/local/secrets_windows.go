@@ -1,4 +1,4 @@
-package backend
+package local
 
 import (
 	"encoding/binary"
@@ -24,7 +24,7 @@ func legacySecret(service, reference string) (string, error) {
 
 func decodeUTF16(blob []byte) (string, error) {
 	if len(blob)%2 != 0 {
-		return "", errCredentials
+		return "", errSecret
 	}
 	units := make([]uint16, len(blob)/2)
 	for i := range units {

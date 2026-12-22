@@ -4,20 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"log/slog"
-	"sync"
 
-	"github.com/zalando/go-keyring"
+	"lownotes/internal/local"
+	"lownotes/internal/mcplink"
 )
 
-const (
-	errCredentials = cmdError("credentials.unavailable")
-
-	credentialService = "dev.lowbloat.lownotes.v6"
-	// Where v0.5 keeps its secrets. Read only: its own settings still name them.
-	legacyCredentialService = "dev.lowbloat.lownotes"
-)
+const errCredentials = cmdError("credentials.unavailable")
 
 // secretStore holds secrets under immutable references: a changed secret gets a
 // new reference, so settings and secrets can never disagree halfway.
@@ -28,58 +21,11 @@ type secretStore interface {
 }
 
 // credentials is replaced in tests, which must not touch the real store.
-var credentials secretStore = &systemStore{cache: map[string]string{}}
-
-// systemStore is the Windows Credential Manager, the macOS Keychain or the
-// Linux Secret Service.
-type systemStore struct {
-	mu    sync.Mutex
-	cache map[string]string
-}
-
-func (s *systemStore) Get(reference string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if secret, ok := s.cache[reference]; ok {
-		return secret, nil
-	}
-	secret, err := keyring.Get(credentialService, reference)
-	if errors.Is(err, keyring.ErrNotFound) {
-		secret, err = legacySecret(legacyCredentialService, reference)
-	}
-	if err != nil {
-		return "", err
-	}
-	s.cache[reference] = secret
-	return secret, nil
-}
-
-func (s *systemStore) Put(reference, secret string) error {
-	if err := keyring.Set(credentialService, reference, secret); err != nil {
-		return err
-	}
-	if saved, err := keyring.Get(credentialService, reference); err != nil || saved != secret {
-		return errCredentials
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cache[reference] = secret
-	return nil
-}
-
-func (s *systemStore) Delete(reference string) error {
-	s.mu.Lock()
-	delete(s.cache, reference)
-	s.mu.Unlock()
-	if err := keyring.Delete(credentialService, reference); !errors.Is(err, keyring.ErrNotFound) {
-		return err
-	}
-	return nil
-}
+var credentials secretStore = &local.Secrets{}
 
 // secretSlots lists every secret in the settings, by the slot names v0.5 uses.
 func (s *AppSettings) secretSlots() map[string]*string {
-	slots := map[string]*string{"mcp:token": &s.Mcp.Token}
+	slots := map[string]*string{mcplink.TokenSlot: &s.Mcp.Token}
 	for i := range s.Vaults {
 		slots["vault:"+s.Vaults[i].ID+":identity"] = &s.Vaults[i].SecretKey
 		slots["vault:"+s.Vaults[i].ID+":pairing"] = &s.Vaults[i].PairingToken

@@ -27,6 +27,9 @@ import (
 //go:embed all:build
 var assets embed.FS
 
+//go:embed package.json
+var packageJSON []byte
+
 //go:embed packaging/tray.png
 var trayIcon []byte
 
@@ -212,6 +215,7 @@ func main() {
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		OnShutdown: func() {
 			h.quitting.Store(true)
+			bridge.app.StopMcp()
 			bridge.app.StopNetwork()
 		},
 		SingleInstance: &application.SingleInstanceOptions{
@@ -224,6 +228,10 @@ func main() {
 		},
 	})
 	h.app = app
+	var about struct{ Version string }
+	if err := json.Unmarshal(packageJSON, &about); err == nil {
+		backend.Version = about.Version
+	}
 	bridge.app = backend.New(h)
 
 	// Frameless, maximized and hidden until the themed page asks to be shown.
@@ -258,6 +266,7 @@ func main() {
 
 	go bridge.app.StartNetwork(p2p.BindIroh)
 	go bridge.app.KeepRetention()
+	go bridge.app.StartMcp()
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

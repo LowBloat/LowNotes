@@ -21,6 +21,8 @@ import (
 
 	"github.com/reearth/ygo/crdt"
 	"lukechampine.com/blake3"
+
+	"lownotes/internal/local"
 )
 
 // cmdError is a plain error string the interface compares against
@@ -106,7 +108,7 @@ func writeAtomic(path string, data []byte) error {
 	return err
 }
 
-func backupPath(path string) string { return path + ".bak" }
+func backupPath(path string) string { return local.BackupPath(path) }
 
 // writeValidated replaces a file that LowNotes owns, keeping the previous valid
 // version beside it. Data that does not pass the check is never written.

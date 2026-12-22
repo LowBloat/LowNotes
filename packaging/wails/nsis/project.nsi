@@ -92,6 +92,7 @@ Section
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
+    File "/oname=lownotes-mcp.exe" "${ARG_MCP_BRIDGE_BINARY}" # what AI apps start, beside the app
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"

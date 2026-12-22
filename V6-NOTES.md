@@ -40,6 +40,7 @@ Prepend Go to PATH in a fresh shell if needed: `C:\Program Files\Go\bin` and `%U
 | Install deps | `bun install --frozen-lockfile` (Go modules download on first build) | |
 | Release build | `wails3 task build` (= `bun run build`, `wails3 generate syso`, `go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"`) | `bin/LowNotes.exe` |
 | Backend-only release build | `wails3 task backend` | `bin/LowNotes.exe` |
+| Bridge for AI apps (the installer needs it) | `go build -tags production -trimpath -buildvcs=false -ldflags="-w -s" -o bin/lownotes-mcp.exe ./cmd/lownotes-mcp` | `bin/lownotes-mcp.exe` |
 | Installer | `wails3 task package` | `bin/LowNotes-amd64-installer.exe` — needs `makensis` (see below) |
 | Dev mode | `wails3 task dev` (Vite on :1420 with HMR, Go rebuilt on `*.go` changes) | `bin/LowNotes-dev.exe` |
 | Go tests | `go test -count=1 ./...` | |
@@ -300,9 +301,24 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Tests: `openwith_test.go`, `openwith_windows_test.go` (a registry key of its own) and `gui-tray.ts` in the spikes
   folder. Not tried: the entry clicked in Explorer, Linux and macOS.
 
+## MCP server for AI apps (2026-12-22)
+
+- `internal/backend/mcp.go`: port of `mcp.rs` with the official Go SDK (`modelcontextprotocol/go-sdk` 1.9.1): the same
+  five read-only tools, resource, limits and messages. `internal/mcplink`: the pipe or socket, the token and the bridge.
+  `cmd/lownotes-mcp`: the program AI apps start, 3.4 MB. `internal/local`: settings folder and credential store,
+  which the app and the bridge share. `docs/MCP.md` still describes it.
+- Different from v0.5: the pipe has another name for each settings folder, so both versions can serve at the same time;
+  the ninth client is told that there are too many; on Linux and macOS the socket is in `config/mcp`, as the runtime
+  folder of v0.5 depends on a variable that AI apps may not pass to the bridge.
+- `LowNotes.exe` grew from 36,730,368 to 38,901,760 bytes.
+- With 1,500 notes in the real app: 43 ms to connect, 40 ms or less to read a note, about 0.2 s to list them and 0.5 s
+  to search or to get the links.
+- Tests: `mcp_test.go`, `link_windows_test.go`, and `gui-mcp.ts` in the spikes folder. Not tried: a real AI app,
+  Linux and macOS.
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): MCP, updater,
+- Out of scope per the spec (stubbed): updater,
   macOS menu bar.
 - The updater is not ported: two e2e tests about it are marked `fixme`.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here

@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 
+	"lownotes/internal/local"
 	"lownotes/internal/p2p"
 )
 
@@ -155,20 +155,10 @@ func defaultSettings() AppSettings {
 	}
 }
 
-// ConfigDir is LOWNOTES_CONFIG_DIR, or a per-user folder separate from the
-// Rust app's so the experiment never rewrites its settings.
-func ConfigDir() string {
-	if dir := os.Getenv("LOWNOTES_CONFIG_DIR"); dir != "" {
-		return dir
-	}
-	base, err := os.UserConfigDir()
-	if err != nil {
-		base = os.TempDir()
-	}
-	return filepath.Join(base, "lowbloat", "lownotes-v6-go", "config")
-}
+// ConfigDir is where the settings are.
+func ConfigDir() string { return local.ConfigDir() }
 
-func settingsFile() string { return filepath.Join(ConfigDir(), "settings.json") }
+func settingsFile() string { return local.SettingsFile() }
 
 func loadSettings() AppSettings {
 	settings := defaultSettings()

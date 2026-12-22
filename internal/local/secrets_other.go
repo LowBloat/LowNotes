@@ -1,6 +1,6 @@
 //go:build !windows
 
-package backend
+package local
 
 import "github.com/zalando/go-keyring"
 

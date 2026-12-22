@@ -48,6 +48,8 @@ type App struct {
 	web      *http.Client // for the assistant; nil is the default one
 	searches atomic.Uint32
 
+	mcp mcpService
+
 	netMu   sync.Mutex // serializes network restarts; taken before mu
 	bind    p2p.BindFunc
 	network atomic.Pointer[p2p.Service]
@@ -285,10 +287,25 @@ func reply(w http.ResponseWriter, text string, err error) {
 	_, _ = io.WriteString(w, text)
 }
 
+// readNote returns the text of a note, its collaborative state and its id, which
+// is empty while there is no catalog: the note is known by its path then.
+func (f *files) readNote(path string) (text string, state []byte, id optional, err error) {
+	if state, err = f.state(path); err != nil {
+		return "", nil, "", err
+	}
+	entries, err := f.entries()
+	if err != nil {
+		return "", nil, "", err
+	}
+	if e := findPath(entries, path); e != nil {
+		id = optional(e.id)
+	}
+	return textOf(f.docs[path]), state, id, nil
+}
+
 var commands map[string]handler
 
 func init() {
-	ok := value(nil)
 	commands = map[string]handler{
 		// Window and shell.
 		"window_painted": cmd(func(a *App, args struct{ Background string }) (any, error) {
@@ -463,22 +480,12 @@ func init() {
 			return v.items()
 		}),
 		"read_note": inVault(func(a *App, _ activeVault, f *files, args struct{ Path string }) (any, error) {
-			path := cleanRel(args.Path)
-			state, err := f.state(path)
+			text, state, id, err := f.readNote(cleanRel(args.Path))
 			if err != nil {
 				return nil, err
-			}
-			entries, err := f.entries()
-			if err != nil {
-				return nil, err
-			}
-			// Without a catalog yet, the note is known by its path.
-			var id optional
-			if e := findPath(entries, path); e != nil {
-				id = optional(e.id)
 			}
 			return map[string]any{
-				"content": textOf(f.docs[path]), "crdt_update_base64": base64.RawURLEncoding.EncodeToString(state), "note_id": id,
+				"content": text, "crdt_update_base64": base64.RawURLEncoding.EncodeToString(state), "note_id": id,
 			}, nil
 		}),
 		"save_note": inVault(func(a *App, v activeVault, f *files, args struct{ Path, Content string }) (any, error) {
@@ -659,11 +666,6 @@ func init() {
 		}),
 
 		// Stubs: not ported in this experiment.
-		"save_mcp_settings":    ok,
-		"mcp_regenerate_token": ok,
-		"mcp_status": value(map[string]any{
-			"running": false, "requests": 0, "bridge_path": nil, "bridge_path_temporary": false,
-		}),
 		"get_update_policy": value(map[string]any{
 			"channel": "portable", "can_install": false, "updater_target": nil,
 		}),
@@ -699,6 +701,7 @@ func init() {
 	}
 	maps.Copy(commands, assistantCommands)
 	maps.Copy(commands, shellCommands)
+	maps.Copy(commands, mcpCommands)
 }
 
 func vaultName(path, name string) string {

@@ -49,6 +49,8 @@ func main() {
 	app.StartNetwork(p2p.BindIroh)
 	defer app.StopNetwork()
 	go app.KeepRetention()
+	app.StartMcp()
+	defer app.StopMcp()
 	if listener, err := net.Listen("tcp", "127.0.0.1:0"); err == nil { // the window serves these itself
 		h.Emit("images", "http://"+listener.Addr().String()+backend.ImagesPath)
 		go func() { _ = http.Serve(listener, app.Files()) }()
