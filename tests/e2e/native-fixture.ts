@@ -60,7 +60,7 @@ export async function openVault(page: Page, options: {
   const settings = {
     credential_error: options.credentialError ?? '',
     device_name: 'Test device', theme: options.theme ?? 'light',
-    theme_palettes: { active_palette_id: options.palette ?? 'lowbloat', custom_palettes: [] },
+    theme_palettes: { active_palette_id: options.palette ?? 'lownotes', custom_palettes: [] },
     view_mode: 'split', line_wrapping: true, language: 'en-US', update_check: options.update !== undefined, close_to_tray: true, context_menu: false,
     skipped_version: '', active_vault_id: vault.id as string | null, vaults: [vault, ...(options.extraVaults ?? [])] as Array<Record<string, any>>, has_seen_welcome: true,
     ai: { active_provider_id: 'ollama', providers: [{ id: 'ollama', name: 'Ollama', base_url: 'http://localhost:11434/v1', selected_model: 'fixture', api_key: '', is_custom: false }], auto_link_notes: false },

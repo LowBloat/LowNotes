@@ -130,7 +130,7 @@ test('preview keeps the app in place for mail, relative files and footnotes', as
   } finally { vault.destroy(); }
 });
 
-for (const palette of ['lowbloat', 'megumin', 'rimuru']) {
+for (const palette of ['lownotes', 'lowbloat', 'megumin', 'rimuru']) {
   for (const theme of ['light', 'dark'] as const) {
     test(`links and code language labels remain readable in ${palette}/${theme}`, async ({ page }) => {
       const vault = await openVault(page, { palette, theme, source: '# Theme\n\n[Link](https://visible.example)\n\n```rust\nfn main() {}\n```\n' });

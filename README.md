@@ -45,7 +45,7 @@ LowNotes is an **open-source, local-first Markdown note-taking app** for Windows
 | --- | --- |
 | Side-by-side Markdown editor and preview, with Mermaid diagrams | Real-time editing with CodeMirror, Yjs and Yrs |
 | Folders, links between notes and a connection map | Encrypted P2P sync with Iroh |
-| Megumin and Rimuru Tempest themes, plus custom palettes | Assistant with vault search, web search and Word/PDF export |
+| LowNotes, LowBloat, Megumin and Rimuru Tempest themes, plus custom palettes | Assistant with vault search, web search and Word/PDF export |
 | `.md` notes that open in other editors | Conflict copies to review divergent offline edits |
 
 ## Get started

@@ -623,13 +623,16 @@ func init() {
 		"take_recovery_notices": cmd(func(a *App, _ struct{}) (any, error) { return takeNotices(), nil }),
 
 		// Preferences.
-		"save_theme":          setting(func(s *AppSettings, v string) { s.Theme = v }),
-		"save_theme_palettes": setting(func(s *AppSettings, v ThemePalettesSettings) { s.ThemePalettes = v }),
-		"save_view_mode":      setting(func(s *AppSettings, v string) { s.ViewMode = v }),
-		"save_line_wrapping":  setting(func(s *AppSettings, v bool) { s.LineWrapping = v }),
-		"save_remote_images":  setting(func(s *AppSettings, v bool) { s.LoadRemoteImages = v }),
-		"save_language":       setting(func(s *AppSettings, v string) { s.Language = v }),
-		"save_close_to_tray":  setting(func(s *AppSettings, v bool) { s.CloseToTray = v }),
+		"save_theme": setting(func(s *AppSettings, v string) { s.Theme = v }),
+		"save_theme_palettes": setting(func(s *AppSettings, v ThemePalettesSettings) {
+			v.LogoDefaultApplied = true // the interface does not know of it
+			s.ThemePalettes = v
+		}),
+		"save_view_mode":     setting(func(s *AppSettings, v string) { s.ViewMode = v }),
+		"save_line_wrapping": setting(func(s *AppSettings, v bool) { s.LineWrapping = v }),
+		"save_remote_images": setting(func(s *AppSettings, v bool) { s.LoadRemoteImages = v }),
+		"save_language":      setting(func(s *AppSettings, v string) { s.Language = v }),
+		"save_close_to_tray": setting(func(s *AppSettings, v bool) { s.CloseToTray = v }),
 		"save_update_prefs": cmd(func(a *App, args struct {
 			UpdateCheck    bool
 			SkippedVersion string

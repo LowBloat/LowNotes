@@ -379,7 +379,8 @@ a computer, macOS and Linux at run time, including the content policy on their o
 ## Menu bar and window of macOS (2026-12-22)
 
 - `src/lib/native/menu.ts` stands for `@tauri-apps/api/menu`: the entries go to the backend as data (`set_menu_bar`)
-  and the chosen one comes back as the event `app:menu`. `menubar.go` makes the native menus; `app-menu.ts` is unchanged.
+  and the chosen one comes back as the event `app:menu`. `menubar.go` makes the native menus; `app-menu.ts` only
+  got a check: two quick changes could leave the older menus, with entries disabled. v0.5 has the same code.
 - The page sends the menus for each note that is opened. Only what changed is written to the native entries, as
   making them again would close a menu that is open and leak entries in Wails; they are made again for a new language.
 - Wails changes the mark of an entry when it is chosen; `restoreMark` leaves that to the page.
@@ -389,6 +390,14 @@ a computer, macOS and Linux at run time, including the content policy on their o
   hiding LowNotes while a note is open.
 - Tests: `menubar_test.go` and `mac-menu.pw.ts`; it builds for arm64 and amd64 with the `purego` tag. **It never ran on a
   Mac.**
+
+## Theme in the colours of the logo (2026-12-22)
+
+- Every LowBloat app has the same design system in the colours of its own logo. `lownotes` is the default palette:
+  yellow, ink and paper of `static/favicon.svg`, the other surfaces mixed from them. `lowbloat` can still be chosen.
+- Settings of v0.5 name `lowbloat` even when nobody chose it, so it gives way once (`logo_default_applied`); who chooses
+  it again keeps it. The other palettes and the light or dark mode stay.
+- Tests: every text has a contrast of 4.5 or more on every surface (`themes.test.ts`), `palette_test.go`, e2e.
 
 ## Not done, incomplete or different from the Rust app
 

@@ -44,8 +44,8 @@ test('resolvePalette finds builtin, custom, then falls back to default', () => {
 });
 
 test('builtin palettes are complete, valid hex, and correctly identified', () => {
-  expect(BUILTIN_PALETTES.map((p) => p.id)).toEqual(['lowbloat', 'megumin', 'rimuru']);
-  expect(DEFAULT_PALETTE_ID).toBe('lowbloat');
+  expect(BUILTIN_PALETTES.map((p) => p.id)).toEqual(['lownotes', 'lowbloat', 'megumin', 'rimuru']);
+  expect(DEFAULT_PALETTE_ID).toBe('lownotes');
   for (const palette of BUILTIN_PALETTES) {
     expect(palette.name.length).toBeGreaterThan(0);
     for (const mode of ['dark', 'light'] as const) {
@@ -53,6 +53,32 @@ test('builtin palettes are complete, valid hex, and correctly identified', () =>
         expect(isHexColor(palette[mode][token])).toBe(true);
       }
     }
+  }
+});
+
+test('the default palette has the colors of the logo', () => {
+  const logo = readFileSync(new URL('../static/favicon.svg', import.meta.url), 'utf8');
+  const { light, dark } = resolvePalette(DEFAULT_PALETTE_ID, []);
+  for (const color of [light.accent, dark.accent, light.bg_main, light.text_main, dark.bg_main, light.accent_contrast]) {
+    expect(logo).toContain(color);
+  }
+});
+
+test('texts of the default palette are readable on every surface', () => {
+  const luminance = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, index) => sum + c * [0.2126, 0.7152, 0.0722][index], 0);
+  const contrast = (a: string, b: string) => {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+  };
+  for (const colors of Object.values({ ...resolvePalette(DEFAULT_PALETTE_ID, []) }).filter((value) => typeof value === 'object')) {
+    for (const text of ['text_main', 'text_muted', 'text_dim', 'accent_light', 'success', 'danger'] as const) {
+      for (const surface of ['bg_main', 'bg_sidebar', 'bg_card', 'bg_hover', 'bg_active'] as const) {
+        expect(contrast(colors[text], colors[surface])).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(contrast(colors.accent_contrast, colors.accent)).toBeGreaterThanOrEqual(4.5);
   }
 });
 

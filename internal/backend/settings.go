@@ -60,9 +60,14 @@ type WebSearchSettings struct {
 	OptInApplied bool                    `json:"opt_in_applied"`
 }
 
+// defaultPalette has the colours of the logo.
+const defaultPalette = "lownotes"
+
 type ThemePalettesSettings struct {
 	ActivePaletteID string            `json:"active_palette_id"`
 	CustomPalettes  []json.RawMessage `json:"custom_palettes"`
+	// Until v0.5 the default was "lowbloat", saved without having been chosen.
+	LogoDefaultApplied bool `json:"logo_default_applied"`
 }
 
 type ImageUploadSettings struct {
@@ -142,7 +147,7 @@ func defaultSettings() AppSettings {
 		CredentialRefs: map[string]string{},
 		DeviceName:     host,
 		Theme:          "light",
-		ThemePalettes:  ThemePalettesSettings{ActivePaletteID: "lowbloat", CustomPalettes: []json.RawMessage{}},
+		ThemePalettes:  ThemePalettesSettings{ActivePaletteID: defaultPalette, CustomPalettes: []json.RawMessage{}, LogoDefaultApplied: true},
 		ViewMode:       "split",
 		LineWrapping:   true,
 		Vaults:         []VaultConfig{},
@@ -173,6 +178,7 @@ func loadSettings() AppSettings {
 	if data == nil {
 		return settings
 	}
+	settings.ThemePalettes.LogoDefaultApplied = false
 	// Unmarshal over the defaults: missing fields keep the Rust defaults.
 	_ = json.Unmarshal(data, &settings)
 	if settings.CredentialRefs == nil {
@@ -185,10 +191,17 @@ func loadSettings() AppSettings {
 	settings.ImageUpload.normalize()
 	settings.Ai.normalize()
 	settings.WebSearch.normalize()
-	if settings.ThemePalettes.ActivePaletteID == "" {
-		settings.ThemePalettes.ActivePaletteID = "lowbloat"
-	}
+	settings.ThemePalettes.normalize()
 	return settings
+}
+
+// normalize gives the new default, once, to who has the old one. Who chooses that
+// again keeps it.
+func (s *ThemePalettesSettings) normalize() {
+	if s.ActivePaletteID == "" || !s.LogoDefaultApplied && s.ActivePaletteID == "lowbloat" {
+		s.ActivePaletteID = defaultPalette
+	}
+	s.LogoDefaultApplied = true
 }
 
 func validSettings(data []byte) bool {
