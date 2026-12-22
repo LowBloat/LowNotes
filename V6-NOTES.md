@@ -439,3 +439,19 @@ a computer, macOS and Linux at run time, including the content policy on their o
   macOS application and keeps a picture of the screen. There is no `.msi` anymore.
 - Verified on Windows, reading the packages with other code: names, dependencies, permissions, the hashes of the signatures of
   both architectures. The AppImage was only made with empty libraries. **Nothing was installed or opened on Linux or macOS.**
+
+## Link map, and changes made by other programs (2026-12-22)
+
+- The map is new (`graph-layout.ts` arranges, `graph-canvas.ts` draws on a canvas, `GraphView.svelte` has the controls). The notes of
+  a folder stay together in an area with its name; the first folder in which the notes differ counts. The names that fit
+  are shown, the most linked notes first, and more with zoom. A click selects a note and shows its links, a double click opens it.
+- **Eight folders have a color, the largest ones; the others are gray**: more colors could not be told apart, and one that
+  repeats would say that two folders are the same. The name is on every area.
+- Places chosen in the map before are not read: they had other measures.
+- Creating a link in the map failed in v6 ("invalid link operation history"), as the page leaves out the origin; now it is
+  `manual` then. Links written in a note have no remove button anymore: it did nothing.
+- `outside.go`: what other programs do in the vault's folder appears by itself, also in the open note, about 1.5 s later. A file
+  counts when two looks in a row found it the same, so one that is still being written waits. Paired devices are then synchronized.
+- Listing 10,000 notes takes 0.4 to 0.6 s on Windows, so there it waits for a notice of the system and costs nothing meanwhile.
+  Linux and macOS list again every second, or less often in large vaults. **That was not tried on either.**
+- Verified in the real window with `spikes/pairing-interop/gui-map.ts` on a copy of 143 notes.

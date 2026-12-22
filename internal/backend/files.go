@@ -27,6 +27,9 @@ type openVault struct {
 	clean  bool // nothing is left of an interrupted change
 	files  files
 	images *imageStore
+
+	shownMu sync.Mutex
+	shown   map[string]fileLook // by vault path, as the window last got them
 }
 
 // files has every operation on a vault. Whoever holds one holds the lock.
@@ -43,6 +46,7 @@ type files struct {
 	records  map[string][]trashedItem // what each trash record holds
 	kept     map[string]lastVersion   // by note id
 	listed   map[string]listedNote    // notes as last offered to a device
+	reading  string                   // the note open in the window
 	copied   bool                     // a copy was made since the last manifest
 	scanned  map[string]*noteLinks    // by vault path
 	looked   map[string]bool          // those compared with the files in this change

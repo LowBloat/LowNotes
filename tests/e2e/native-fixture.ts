@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import type { VaultItem } from '../../src/lib/types';
+import type { LinkEdge, VaultItem } from '../../src/lib/types';
 
 // From @wailsio/runtime: objects and the window methods the interface uses.
 const WINDOW = 6;
@@ -21,6 +21,7 @@ export async function openVault(page: Page, options: {
   history?: { versionContent?: string; comparison?: { path: string; content: string }; trashContent?: string; folderTrash?: boolean };
   /** An update offered by the native updater when the app starts. */
   update?: { version: string; body: string };
+  links?: LinkEdge[];
   /** Whether the platform offers "Open with LowNotes". */
   contextMenu?: boolean;
 } = {}) {
@@ -35,6 +36,7 @@ export async function openVault(page: Page, options: {
   const reads: string[] = [];
   const historyActions: Array<{ command: string; args: Record<string, any> }> = [];
   let deleted = false;
+  let links = options.links ?? [];
   const recovered: string[] = [];
   const forgotten: string[] = [];
   const calls: Array<{ command: string; args: Record<string, any> }> = [];
@@ -147,7 +149,13 @@ export async function openVault(page: Page, options: {
       case 'chat_history_get': return history;
       case 'chat_history_save': history = args.history; return null;
       case 'take_recovery_notices': { const result = notices; notices = []; return result; }
-      case 'links_get': return [];
+      case 'links_get': return links;
+      case 'links_apply':
+        for (const { source, target, action } of args.operations) {
+          links = links.filter((edge) => edge.source !== source || edge.target !== target);
+          if (action === 'add') links.push({ source, target, origin: args.origin ?? 'manual' });
+        }
+        return null;
       case 'retry_credentials': settings.credential_error = ''; return settings;
       case 'get_update_policy': return { channel: 'windows', can_install: true, updater_target: null };
       case 'update_check': return options.update ? { id: 1, ...options.update } : null;
@@ -179,7 +187,7 @@ export async function openVault(page: Page, options: {
   await page.goto('/');
   await expect(page.locator('.cm-content')).toBeVisible();
   return {
-    source, errors, openedUrls, saves, recovered, reads, historyActions, forgotten, calls,
+    source, errors, openedUrls, saves, recovered, reads, historyActions, forgotten, calls, items,
     deleteWhileEditing() { deleted = true; },
     content: () => text.toString(),
     async remoteAppend(content: string) {

@@ -385,6 +385,7 @@
   });
 
   let unlistenOpenRequest: UnlistenFn | undefined;
+  let unlistenVaultChanged: UnlistenFn | undefined;
   onMount(async () => {
     window.addEventListener('keydown', handleUndoDeletedItem, true);
     window.addEventListener('keydown', handleAppShortcuts);
@@ -394,6 +395,8 @@
       p2p.start(),
       presence.start(),
       listen('app:open-request', () => void handleOpenRequest()).then((unlisten) => (unlistenOpenRequest = unlisten)),
+      // Another program changed the folder.
+      listen('vault:changed', () => void refreshItems()).then((unlisten) => (unlistenVaultChanged = unlisten)),
     ]);
     await loadInitialData();
     await tick();
@@ -409,6 +412,7 @@
     window.removeEventListener('keydown', handleUndoDeletedItem, true);
     window.removeEventListener('keydown', handleAppShortcuts);
     unlistenOpenRequest?.();
+    unlistenVaultChanged?.();
     recovery.stop();
     p2p.stop();
     presence.stop();

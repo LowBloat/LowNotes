@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -298,6 +299,7 @@ func main() {
 
 	go bridge.app.StartNetwork(p2p.BindIroh)
 	go bridge.app.KeepRetention()
+	go bridge.app.WatchFiles(context.Background())
 	go bridge.app.StartMcp()
 	go updates.RemoveLeftovers()
 	if err := app.Run(); err != nil {

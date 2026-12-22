@@ -121,7 +121,7 @@ func TestCoreSlice(t *testing.T) {
 	if len(links) != 1 || links[0] != (LinkEdge{Source: "a.md", Target: "F/b.md", Origin: "wikilink"}) {
 		t.Fatalf("links: %+v", links)
 	}
-	call(t, app, "links_apply", map[string]any{"operations": []LinkOperation{{Source: "F/b.md", Target: "a.md", Action: "add"}}, "origin": "manual"})
+	call(t, app, "links_apply", map[string]any{"operations": []LinkOperation{{Source: "F/b.md", Target: "a.md", Action: "add"}}}) // as the map does
 	if links = call(t, app, "links_get", nil).([]LinkEdge); len(links) != 2 {
 		t.Fatalf("links after apply: %+v", links)
 	}

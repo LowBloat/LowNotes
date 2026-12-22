@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -237,7 +238,7 @@ func (a *App) initialState() (any, error) {
 	items := []VaultItem{}
 	if active != nil {
 		var err error
-		if items, err = a.open(active.Path, active.ID).items(); err != nil {
+		if items, err = a.open(active.Path, active.ID).itemsForPage(); err != nil {
 			return nil, err
 		}
 	}
@@ -520,13 +521,14 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
-			return v.items()
+			return v.itemsForPage()
 		}),
 		"read_note": inVault(func(a *App, _ activeVault, f *files, args struct{ Path string }) (any, error) {
 			text, state, id, err := f.readNote(cleanRel(args.Path))
 			if err != nil {
 				return nil, err
 			}
+			f.reading = cleanRel(args.Path)
 			return map[string]any{
 				"content": text, "crdt_update_base64": base64.RawURLEncoding.EncodeToString(state), "note_id": id,
 			}, nil
@@ -621,7 +623,7 @@ func init() {
 			Operations []LinkOperation
 			Origin     string
 		}) (any, error) {
-			return nil, f.applyLinks(args.Operations, args.Origin)
+			return nil, f.applyLinks(args.Operations, cmp.Or(args.Origin, originManual))
 		}),
 		"take_recovery_notices": cmd(func(a *App, _ struct{}) (any, error) { return takeNotices(), nil }),
 
