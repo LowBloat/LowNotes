@@ -11,7 +11,10 @@ import (
 	"github.com/reearth/ygo/crdt"
 )
 
-type fakeHost struct{ events []string }
+type fakeHost struct {
+	events []string
+	saveIn string // where PickSave saves; empty cancels
+}
 
 func (h *fakeHost) Emit(name string, data any) {
 	encoded, _ := json.Marshal(data)
@@ -19,9 +22,15 @@ func (h *fakeHost) Emit(name string, data any) {
 }
 func (h *fakeHost) WindowPainted(string)              {}
 func (h *fakeHost) PickFolder(string) (string, error) { return "", nil }
-func (h *fakeHost) OpenURL(string) error              { return nil }
-func (h *fakeHost) Quit()                             {}
-func (h *fakeHost) Relaunch()                         {}
+func (h *fakeHost) PickSave(name, _, _ string) (string, error) {
+	if h.saveIn == "" {
+		return "", nil // cancelled
+	}
+	return filepath.Join(h.saveIn, name), nil
+}
+func (h *fakeHost) OpenURL(string) error { return nil }
+func (h *fakeHost) Quit()                {}
+func (h *fakeHost) Relaunch()            {}
 
 func call(t *testing.T, app *App, name string, args any) any {
 	t.Helper()

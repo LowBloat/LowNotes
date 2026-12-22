@@ -24,7 +24,7 @@ const (
 	maxImageBytes = 16 << 20 // with base64 it still fits a sync packet
 	imageLink     = "lownotes-image:"
 
-	// ImagesPath is where the page finds what App.Images serves.
+	// ImagesPath is where the page finds the pictures and sends the pasted ones.
 	ImagesPath = "/lownotes-image"
 )
 
@@ -171,10 +171,7 @@ func (a *App) images(vaultID string) *imageStore {
 	return nil
 }
 
-// Images serves the pictures to the page and takes in the pasted ones. Their
-// bytes do not go through Invoke, which would carry them as text.
-func (a *App) Images() http.Handler {
-	routes := http.NewServeMux()
+func (a *App) serveImages(routes *http.ServeMux) {
 	routes.HandleFunc("GET "+ImagesPath+"/{vault}/{name}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		name := r.PathValue("name")
@@ -193,7 +190,6 @@ func (a *App) Images() http.Handler {
 		_, _ = w.Write(data)
 	})
 	routes.HandleFunc("POST "+ImagesPath, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUploadBytes+1))
 		link := ""
 		var tooLarge *http.MaxBytesError
@@ -205,11 +201,6 @@ func (a *App) Images() http.Handler {
 		default:
 			link, err = a.pasteImage(r.Context(), r.URL.Query().Get("provider"), r.URL.Query().Get("vault"), data)
 		}
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			link = err.Error()
-		}
-		_, _ = io.WriteString(w, link)
+		reply(w, link, err)
 	})
-	return routes
 }

@@ -49,7 +49,7 @@ func withChunk(data []byte, kind string, content []byte) []byte {
 
 func ask(a *App, method, address string, body []byte) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	a.Images().ServeHTTP(w, httptest.NewRequest(method, address, bytes.NewReader(body)))
+	a.Files().ServeHTTP(w, httptest.NewRequest(method, address, bytes.NewReader(body)))
 	return w
 }
 

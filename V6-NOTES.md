@@ -249,10 +249,26 @@ a computer, macOS and Linux at run time, including the content policy on their o
   `TestACopyInARestoredFolderHasOneIdentity`). v0.5 derives the same identity (`seed_generated`), so a
   device with it can still send an empty one.
 
+## Export to Word and PDF (2026-12-22)
+
+- The page still makes the document. `export.go` opens the save dialog, gives the page a token that works
+  once for 15 minutes, and writes what comes with it if it has the right type and at most 32 MB.
+- `App.Files` serves everything made of bytes (`/lownotes-image`, `/lownotes-export`), outside `Invoke`.
+- Pictures of a note come from the pasted ones, a file really inside the vault, or an HTTPS address that
+  is public; each connection is checked, so names and redirects cannot lead to the local network. No proxy.
+- Different from v0.5: a name typed without extension never replaces an existing file ("a (2).pdf").
+- Found in the real window and fixed. The last two are in the interface that v0.5 has too:
+  - Wails reports a cancelled dialog as an error on Windows (`picked` in `main.go`; also when choosing a folder).
+  - With animations turned off in the system, Mermaid diagrams were cropped, in the preview and the export:
+    `transition-duration: .01ms` left `transition-property: all`, so blocks were measured before they moved.
+  - The message of a failed export was hidden by the bar of the editor, which scrolls. It is a dialog now.
+- Tests: `export_test.go`, `tests/e2e/export.pw.ts`, and `gui-export.ts` in the spikes folder, which answers the
+  real save dialog of Windows. Not tried: the dialogs of macOS and Linux, and opening the .docx in Word.
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): MCP, updater, AI/RAG/web search, export (with
-  `load_export_image`), "Open with", tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
+- Out of scope per the spec (stubbed): MCP, updater, AI/RAG/web search,
+  "Open with", tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
 - The updater is not ported: two e2e tests about it are marked `fixme`.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.

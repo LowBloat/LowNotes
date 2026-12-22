@@ -28,12 +28,13 @@ func (h *host) print(v any) {
 	defer h.mu.Unlock()
 	_ = json.NewEncoder(os.Stdout).Encode(v)
 }
-func (h *host) Emit(name string, data any)        { h.print(map[string]any{"event": name, "data": data}) }
-func (h *host) WindowPainted(string)              {}
-func (h *host) PickFolder(string) (string, error) { return "", nil }
-func (h *host) OpenURL(string) error              { return nil }
-func (h *host) Quit()                             {}
-func (h *host) Relaunch()                         {}
+func (h *host) Emit(name string, data any)                      { h.print(map[string]any{"event": name, "data": data}) }
+func (h *host) WindowPainted(string)                            {}
+func (h *host) PickFolder(string) (string, error)               { return "", nil }
+func (h *host) PickSave(string, string, string) (string, error) { return "", nil }
+func (h *host) OpenURL(string) error                            { return nil }
+func (h *host) Quit()                                           {}
+func (h *host) Relaunch()                                       {}
 
 func main() {
 	if os.Getenv("LOWNOTES_CONFIG_DIR") == "" {
@@ -49,7 +50,7 @@ func main() {
 	go app.KeepRetention()
 	if listener, err := net.Listen("tcp", "127.0.0.1:0"); err == nil { // the window serves these itself
 		h.Emit("images", "http://"+listener.Addr().String()+backend.ImagesPath)
-		go func() { _ = http.Serve(listener, app.Images()) }()
+		go func() { _ = http.Serve(listener, app.Files()) }()
 	}
 	lines := bufio.NewScanner(os.Stdin)
 	lines.Buffer(nil, 1<<20)

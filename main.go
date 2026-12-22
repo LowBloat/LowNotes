@@ -53,14 +53,32 @@ func (h *host) WindowPainted(background string) {
 	})
 }
 
+// picked is what a file dialog answered. On Windows, Wails reports a cancelled one
+// as an error of an internal package.
+func picked(path string, err error) (string, error) {
+	if err != nil && err.Error() == "cancelled by user" {
+		return "", nil
+	}
+	return path, err
+}
+
 func (h *host) PickFolder(title string) (string, error) {
-	return h.app.Dialog.OpenFile().
+	return picked(h.app.Dialog.OpenFile().
 		CanChooseDirectories(true).
 		CanChooseFiles(false).
 		CanCreateDirectories(true).
 		SetTitle(title).
 		AttachToWindow(h.window).
-		PromptForSingleSelection()
+		PromptForSingleSelection())
+}
+
+func (h *host) PickSave(name, label, extension string) (string, error) {
+	return picked(h.app.Dialog.SaveFile().
+		CanCreateDirectories(true).
+		SetFilename(name).
+		AddFilter(label, "*."+extension).
+		AttachToWindow(h.window).
+		PromptForSingleSelection())
 }
 
 func (h *host) OpenURL(url string) error { return h.app.Browser.OpenURL(url) }
@@ -86,12 +104,12 @@ func parseHex(value string) (application.RGBA, bool) {
 	return application.NewRGB(uint8(n>>16), uint8(n>>8), uint8(n)), true
 }
 
-// content is what the window loads: the interface and the pictures of the notes.
+// content is what the window loads: the interface, and what the backend serves.
 func content(app *backend.App) http.Handler {
-	pages, images := application.AssetFileServerFS(assets), app.Images()
+	pages, files := application.AssetFileServerFS(assets), app.Files()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == backend.ImagesPath || strings.HasPrefix(r.URL.Path, backend.ImagesPath+"/") {
-			images.ServeHTTP(w, r)
+		if strings.HasPrefix(r.URL.Path, backend.FilesPrefix) {
+			files.ServeHTTP(w, r)
 			return
 		}
 		pages.ServeHTTP(w, r)

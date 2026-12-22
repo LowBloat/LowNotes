@@ -11,8 +11,9 @@ export interface InvokeOptions {
 
 export async function invoke<T>(cmd: string, args: InvokeArgs = {}, options?: InvokeOptions): Promise<T> {
   if (args instanceof Uint8Array || args instanceof ArrayBuffer || Array.isArray(args)) {
-    return (await postImage(args, options)) as T;
+    return (await sendBytes(cmd, args, options?.headers ?? {})) as T;
   }
+  if (cmd === 'load_export_image') return (await loadExportImage(args)) as T;
   try {
     return (await Call.ByName('main.Bridge.Invoke', cmd, args)) as T;
   } catch (error) {
@@ -26,22 +27,31 @@ export function convertFileSrc(filePath: string, protocol = 'asset'): string {
   return `/${protocol}/${encodeURI(filePath)}`;
 }
 
-/** upload_clipboard_image, the only command that takes bytes. They go as they are, not as JSON. */
-async function postImage(bytes: number[] | ArrayBuffer | Uint8Array, options?: InvokeOptions): Promise<string> {
-  const query = new URLSearchParams({
-    provider: options?.headers?.['x-upload-provider'] ?? '',
-    vault: options?.headers?.['x-vault-id'] ?? '',
-  });
-  let response: Response, text: string;
+/** What is made of bytes goes to and from the backend as it is, not as JSON. */
+async function post(path: string, query: Record<string, string>, failure: string, body?: BodyInit): Promise<Response> {
+  let response: Response, reason = failure;
   try {
-    const body = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes);
-    response = await fetch(`/lownotes-image?${query}`, { method: 'POST', body });
-    text = await response.text();
+    response = await fetch(`${path}?${new URLSearchParams(query)}`, { method: 'POST', body });
+    if (!response.ok) reason = (await response.text()) || failure;
   } catch {
-    throw 'errors.imageInvalid';
+    throw failure;
   }
-  if (!response.ok) throw text.startsWith('errors.') ? text : 'errors.imageInvalid';
-  return text;
+  if (!response.ok) throw reason;
+  return response;
+}
+
+async function sendBytes(cmd: string, bytes: number[] | ArrayBuffer | Uint8Array, headers: Record<string, string>): Promise<string> {
+  const body = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes);
+  const response = cmd === 'export_document'
+    ? await post('/lownotes-export', { token: headers['x-export-token'] ?? '' }, 'export.invalidFile', body)
+    : await post('/lownotes-image', { provider: headers['x-upload-provider'] ?? '', vault: headers['x-vault-id'] ?? '' }, 'errors.imageInvalid', body);
+  return response.text();
+}
+
+async function loadExportImage(args: Record<string, unknown>): Promise<{ bytes: Uint8Array; mime_type: string }> {
+  const query = { notePath: String(args.notePath ?? ''), src: String(args.src ?? '') };
+  const response = await post('/lownotes-export/image', query, 'export.imageFailed');
+  return { bytes: new Uint8Array(await response.arrayBuffer()), mime_type: response.headers.get('X-Image-Type') ?? '' };
 }
 
 export function isTauri(): boolean {

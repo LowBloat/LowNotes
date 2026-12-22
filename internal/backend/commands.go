@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,8 @@ type Host interface {
 	Emit(name string, data any)
 	WindowPainted(background string)
 	PickFolder(title string) (string, error)
+	// PickSave asks where to save a file; label names the only type offered.
+	PickSave(name, label, extension string) (string, error)
 	OpenURL(url string) error
 	Quit()
 	Relaunch()
@@ -34,6 +38,8 @@ type App struct {
 
 	vaultsMu sync.Mutex
 	vaults   map[string]*openVault // by folder
+
+	exports exportTargets
 
 	netMu   sync.Mutex // serializes network restarts; taken before mu
 	bind    p2p.BindFunc
@@ -254,6 +260,27 @@ func (a *App) emitCrdt(vaultID, path string, state []byte) {
 }
 
 func benchOut() string { return os.Getenv("LOWNOTES_BENCH_OUT") }
+
+// FilesPrefix begins the addresses that Files answers.
+const FilesPrefix = "/lownotes-"
+
+// Files serves the page what is made of bytes. Invoke would carry them as text.
+func (a *App) Files() http.Handler {
+	routes := http.NewServeMux()
+	a.serveImages(routes)
+	a.serveExports(routes)
+	return routes
+}
+
+// reply answers with a text, or with an error as Invoke would.
+func reply(w http.ResponseWriter, text string, err error) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		text = err.Error()
+	}
+	_, _ = io.WriteString(w, text)
+}
 
 var commands map[string]handler
 
@@ -605,6 +632,11 @@ func init() {
 			return a.update(func(s *AppSettings) error { s.ImageUpload = args.Settings; return nil })
 		}),
 
+		// The document itself and its pictures go through App.Files.
+		"export_choose_destination": cmd(func(a *App, args struct{ FileName, Format string }) (any, error) {
+			return a.chooseExport(args.FileName, args.Format)
+		}),
+
 		// Versions and trash.
 		"history_list": inNamedVault(func(a *App, v activeVault, f *files, args struct{ Path string }) (any, error) {
 			return f.history(cleanRel(args.Path), v.device)
@@ -697,15 +729,12 @@ func init() {
 		"network_remove_peer": cmd(func(a *App, args struct{ EndpointID string }) (any, error) {
 			return a.removePeer(args.EndpointID)
 		}),
-		"search_vault_rag":          value([]any{}),
-		"fetch_ai_models":           notPorted,
-		"ai_chat_query":             notPorted,
-		"ai_save_draft":             notPorted,
-		"ai_apply_edit":             notPorted,
-		"ai_suggest_links":          notPorted,
-		"export_choose_destination": notPorted,
-		"export_document":           notPorted,
-		"load_export_image":         notPorted,
+		"search_vault_rag": value([]any{}),
+		"fetch_ai_models":  notPorted,
+		"ai_chat_query":    notPorted,
+		"ai_save_draft":    notPorted,
+		"ai_apply_edit":    notPorted,
+		"ai_suggest_links": notPorted,
 	}
 }
 
