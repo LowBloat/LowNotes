@@ -616,6 +616,43 @@ func TestNotesOutliveTheFolderTheyLeft(t *testing.T) {
 	}
 }
 
+func TestRestoringFromFoldersMovedIntoEachOther(t *testing.T) {
+	t.Parallel()
+	a, b := newReplica(t, "a"), newReplica(t, "b")
+	a.create("one/n.md", "text")
+	a.create("two/m.md", "more")
+	settle(t, a, b)
+	a.rename("one", "two/one")
+	b.rename("two", "one/two")
+	settle(t, a, b)
+	var note, top string
+	for path := range a.tree() {
+		if strings.HasSuffix(path, "/n.md") {
+			note, top = path, strings.SplitN(path, "/", 2)[0]
+		}
+	}
+	for name, target := range map[string]string{"the note": note, "the folders": top} {
+		a.delete(target)
+		restored := make(chan error, 1)
+		go func() {
+			restored <- a.vault.do(func(f *files) error { _, err := f.restoreLatest("a"); return err })
+		}()
+		select {
+		case err := <-restored:
+			must0(t, err)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("restoring %s does not end", name)
+		}
+		settle(t, a, b)
+		for _, r := range []*replica{a, b} {
+			texts := slices.Sorted(maps.Values(r.shared()))
+			if !slices.Contains(texts, "text") || !slices.Contains(texts, "more") {
+				t.Fatalf("%s after restoring %s: %q", r.device, name, r.tree())
+			}
+		}
+	}
+}
+
 func TestDevicesConvergeWhateverHappens(t *testing.T) {
 	t.Parallel()
 	first, runs := 0, 12

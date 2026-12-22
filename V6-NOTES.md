@@ -238,6 +238,14 @@ a computer, macOS and Linux at run time, including the content policy on their o
   both paired) and `gui-images.ts` (pasting in the real window). Uploads were tested against a local
   server only, never the real Catbox or Imgur.
 
+## Found by the random histories (2026-12-22)
+
+- Fixed: restoring from folders that two devices moved into each other never ended and kept the vault
+  locked (`restore` in `structure.go`, seed 1718, `TestRestoringFromFoldersMovedIntoEachOther`).
+- **Open:** with seed 1609 (`LOWNOTES_FUZZ_FROM=1609 go test -count=1 -run 'Converge.*/1609$'`), about one
+  run in three ends with a live note that has no file on one device. No text was lost from the devices
+  together. It was there before the pictures were ported; the cause is not known yet.
+
 ## Not done, incomplete or different from the Rust app
 
 - Out of scope per the spec (stubbed): MCP, updater, AI/RAG/web search, export (with

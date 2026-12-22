@@ -1105,7 +1105,10 @@ func (f *files) restore(target trashedItem, trashed map[string]trashedItem, devi
 		}
 	}
 	// A folder that was deleted too must exist again, without what was in it.
-	for parent := target.item.Location.Parent; parent != ""; parent = entries[string(parent)].location.Parent {
+	// Folders that two devices moved into each other have no last parent.
+	seen := map[optional]bool{}
+	for parent := target.item.Location.Parent; parent != "" && !seen[parent]; parent = entries[string(parent)].location.Parent {
+		seen[parent] = true
 		if e := entries[string(parent)]; e == nil {
 			return nil, errors.New("deleted folder is unavailable")
 		} else if e.deleted() {
