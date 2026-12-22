@@ -132,6 +132,9 @@ type resolvedEntry struct {
 	isDir    bool
 	path     string
 	location location
+	// parent is the folder it is in, which differs from the one of its location
+	// for folders moved into each other.
+	parent optional
 	// aliases are all the paths it had, so older messages still find it.
 	aliases idSet
 	// deletions not undone, with the content hash each one saw.
@@ -468,10 +471,8 @@ func (c *catalog) reopenFolders(author string) error {
 		if e.deleted() {
 			continue
 		}
-		// Folders moved into each other have no last parent.
-		seen := idSet{}
-		for id := string(e.location.Parent); id != "" && !seen.has(id); id = string(resolved[id].location.Parent) {
-			if seen[id] = struct{}{}; resolved[id].deleted() {
+		for id := string(e.parent); id != ""; id = string(resolved[id].parent) {
+			if resolved[id].deleted() {
 				folders[id] = resolved[id].location
 			}
 		}
@@ -788,12 +789,12 @@ func (c *catalog) resolve() (map[string]*resolvedEntry, error) {
 	}
 	// A deleted identity does not reserve its name: a new note at the old path
 	// gets that path and its own identity.
-	paths, conflicts, _, err := resolvePaths(entries, locations, resolved)
+	paths, conflicts, effective, err := resolvePaths(entries, locations, resolved)
 	if err != nil {
 		return nil, err
 	}
 	for id, e := range resolved {
-		e.path = paths[id]
+		e.path, e.parent = paths[id], effective[id].Parent
 		e.aliases[e.path] = struct{}{}
 		e.pathConflict = !e.deleted() && conflicts.has(id)
 	}

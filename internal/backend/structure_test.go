@@ -665,7 +665,7 @@ func TestANewNoteInAFolderMovedOutOfADeletedOne(t *testing.T) {
 			r.restart()
 			entries := must(r.vault.files.entries())
 			for _, e := range entries {
-				if parent := string(e.location.Parent); !e.deleted() && (!r.vault.files.exists(e.path) || parent != "" && entries[parent].deleted()) {
+				if parent := string(e.parent); !e.deleted() && (!r.vault.files.exists(e.path) || parent != "" && entries[parent].deleted()) {
 					t.Errorf("%s: %s on %s", name, e.path, r.device)
 				}
 			}
@@ -678,6 +678,32 @@ func TestANewNoteInAFolderMovedOutOfADeletedOne(t *testing.T) {
 		settle(t, a, b, c)
 		a.expect(map[string]string{"C/": "", "C/sub/": "", "C/sub/new.md": "made meanwhile"})
 	}
+}
+
+func TestDeletingInsideFoldersMovedIntoEachOther(t *testing.T) {
+	t.Parallel()
+	a, b := newReplica(t, "a"), newReplica(t, "b")
+	a.create("one/n.md", "text")
+	a.create("two/m.md", "more")
+	settle(t, a, b)
+	a.rename("one", "two/one")
+	b.rename("two", "one/two")
+	settle(t, a, b)
+	inner := ""
+	for path := range a.tree() {
+		if strings.Count(path, "/") == 2 && strings.HasSuffix(path, "/") {
+			inner = strings.TrimSuffix(path, "/")
+		}
+	}
+	want := a.tree()
+	maps.DeleteFunc(want, func(path, _ string) bool { return strings.HasPrefix(path, inner+"/") })
+	a.delete(inner)
+	settle(t, a, b)
+	if len(want) != 2 {
+		t.Fatalf("%q would stay without %q", want, inner)
+	}
+	a.expect(want)
+	b.expect(want)
 }
 
 func TestRestoringFromFoldersMovedIntoEachOther(t *testing.T) {
@@ -867,7 +893,7 @@ func TestDevicesConvergeWhateverHappens(t *testing.T) {
 					if !e.deleted() && !r.vault.files.exists(e.path) {
 						t.Fatalf("%s lacks %s", r.device, e.path)
 					}
-					if parent := r.vault.files.resolved[string(e.location.Parent)]; !e.deleted() && parent != nil && parent.deleted() {
+					if parent := r.vault.files.resolved[string(e.parent)]; !e.deleted() && parent != nil && parent.deleted() {
 						t.Fatalf("%s has %s in a deleted folder", r.device, e.path)
 					}
 				}

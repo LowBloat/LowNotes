@@ -254,6 +254,7 @@ a computer, macOS and Linux at run time, including the content policy on their o
   Whoever merges the two histories now restores the subfolder (`reopenFolders`), with only what the deletion had
   not seen. v0.5 has the same rule and gets the operation from v6. Test: `TestANewNoteInAFolderMovedOutOfADeletedOne`,
   and the same case in `structure.ts` with v0.5.4.
+  It looks at the resolved tree: by the locations alone, folders moved into each other would undo a deletion.
 
 ## Export to Word and PDF (2026-12-22)
 
