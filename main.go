@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"lownotes/internal/backend"
+	"lownotes/internal/local"
 	"lownotes/internal/p2p"
 	"lownotes/internal/updates"
 )
@@ -170,6 +172,8 @@ func waitForPrevious() {
 	}
 }
 
+const v05Identifier = "dev.lowbloat.lownotes"
+
 // instanceID allows one LowNotes for each settings folder.
 func instanceID() string {
 	hash := sha256.Sum256([]byte(backend.ConfigDir()))
@@ -203,6 +207,9 @@ func content(bridge *Bridge) http.Handler {
 func main() {
 	waitForPrevious()
 	allowForeground()
+	if local.ReplacesV05() && openV05(v05Identifier) {
+		return // both would write the same settings and use the same identities
+	}
 	h, bridge := &host{}, &Bridge{}
 	ready := make(chan struct{})
 	// This ends the process when LowNotes is already open, before it touches any
@@ -212,7 +219,7 @@ func main() {
 		Description: "Local-first Markdown notes",
 		Services:    []application.Service{application.NewService(bridge)},
 		Assets:      application.AssetOptions{Handler: content(bridge)},
-		Windows:     application.WindowsOptions{},
+		Windows:     application.WindowsOptions{WebviewUserDataPath: filepath.Join(local.DataDir(), "webview")},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		OnShutdown: func() {
 			h.quitting.Store(true)

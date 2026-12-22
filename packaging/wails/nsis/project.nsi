@@ -31,6 +31,19 @@ Unicode true
 ## !define REQUEST_EXECUTION_LEVEL "admin"            # Default "admin"  see also https://nsis.sourceforge.io/Docs/Chapter4.html
 ## !define WAILS_INSTALL_SCOPE     "user"             # Default "machine" - set to "user" for per-user install ($LOCALAPPDATA) without UAC prompt
 ####
+## LOWNOTES_RELEASE: the installer for users takes the place of the one that Tauri made for v0.5: same folder, entry in
+## the list of applications and shortcuts. The others install a LowNotes apart.
+!ifndef INFO_PRODUCTNAME
+    !ifdef LOWNOTES_RELEASE
+        !define INFO_PRODUCTNAME "LowNotes"
+    !else
+        !define INFO_PRODUCTNAME "LowNotes v6 test"
+    !endif
+!endif
+!ifdef LOWNOTES_RELEASE
+    !define UNINST_KEY_NAME "${INFO_PRODUCTNAME}"
+!endif
+####
 ## Include the wails tools
 ####
 !include "wails_tools.nsh"
@@ -83,12 +96,15 @@ Var Updating
 #!finalize 'signtool --file "%1"'
 
 Name "${INFO_PRODUCTNAME}"
-OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
-!if "${WAILS_INSTALL_SCOPE}" == "user"
-    InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
+!ifdef LOWNOTES_RELEASE
+    OutFile "..\..\..\bin\release\${INFO_PROJECTNAME}-${INFO_PRODUCTVERSION}-windows-setup.exe"
 !else
-    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+    OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-test-installer.exe"
 !endif
+# Where it is already installed, also by v0.5, or else the folder that v0.5 uses.
+!define FOLDER_KEY "Software\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+InstallDir "$LOCALAPPDATA\${INFO_PRODUCTNAME}"
+InstallDirRegKey HKCU "${FOLDER_KEY}" ""
 ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
@@ -111,7 +127,8 @@ FunctionEnd
 Function openLowNotes
     ${If} $Updating == 1
     ${AndIf} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
-        Exec '"$INSTDIR\${PRODUCT_EXECUTABLE}"'
+        ${GetOptions} $CMDLINE "/ARGS" $0 # from v0.5: what it was opened with
+        Exec '"$INSTDIR\${PRODUCT_EXECUTABLE}" $0'
     ${EndIf}
 FunctionEnd
 
@@ -124,8 +141,9 @@ Function .onInstFailed
     Call openLowNotes
 FunctionEnd
 
-# A program cannot be written while it runs.
-Function waitForLowNotes
+# A program cannot be written, nor deleted, while it runs.
+!macro waitForLowNotes UN
+Function ${UN}waitForLowNotes
     StrCpy $0 0
     ${Do}
         ${IfNot} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -147,6 +165,20 @@ Function waitForLowNotes
         Sleep 250
     ${Loop}
 FunctionEnd
+!macroend
+!insertmacro waitForLowNotes ""
+!insertmacro waitForLowNotes "un."
+
+# Explorer entries of "Open with LowNotes" (internal/backend/openwith_windows.go), if they are of this LowNotes.
+!macro removeMenuEntry KEY
+    ReadRegStr $0 HKCU "Software\Classes\${KEY}\shell\LowNotes\command" ""
+    StrCpy $1 '"$INSTDIR\${PRODUCT_EXECUTABLE}"'
+    StrLen $2 $1
+    StrCpy $0 $0 $2
+    ${If} $0 == $1
+        DeleteRegKey HKCU "Software\Classes\${KEY}\shell\LowNotes"
+    ${EndIf}
+!macroend
 
 Section
     !insertmacro wails.setShellContext
@@ -181,14 +213,25 @@ Section
     !insertmacro wails.associateCustomProtocols
     
     !insertmacro wails.writeUninstaller
+    WriteRegStr HKCU "${FOLDER_KEY}" "" $INSTDIR
+    WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" '"$INSTDIR"'
 SectionEnd
 
-Section "uninstall" 
+Section "uninstall"
     !insertmacro wails.setShellContext
+    Call un.waitForLowNotes
 
-    RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
+    # Only what the installer wrote: the folder may be one that the user already had.
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    Delete "$INSTDIR\lownotes-mcp.exe"
+    Delete "$INSTDIR\lownotes-mcp.old"
 
-    RMDir /r $INSTDIR
+    # The data of the window. The settings stay, as in v0.5 (internal/local).
+    !ifdef LOWNOTES_RELEASE
+        RMDir /r "$LOCALAPPDATA\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}\data\webview"
+    !else
+        RMDir /r "$APPDATA\lowbloat\lownotes-v6-go\config\webview"
+    !endif
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -196,11 +239,12 @@ Section "uninstall"
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
 
-    # What "Open with LowNotes" adds when it is on (internal/backend/openwith_windows.go).
-    DeleteRegKey HKCU "Software\Classes\Directory\shell\LowNotes"
-    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\LowNotes"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.md\shell\LowNotes"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.markdown\shell\LowNotes"
+    !insertmacro removeMenuEntry "Directory"
+    !insertmacro removeMenuEntry "Directory\Background"
+    !insertmacro removeMenuEntry "SystemFileAssociations\.md"
+    !insertmacro removeMenuEntry "SystemFileAssociations\.markdown"
 
     !insertmacro wails.deleteUninstaller
+    DeleteRegKey HKCU "${FOLDER_KEY}"
+    RMDir $INSTDIR
 SectionEnd

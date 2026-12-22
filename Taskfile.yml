@@ -39,6 +39,15 @@ tasks:
       - wails3 generate webview2bootstrapper -dir packaging/wails/nsis
       - powershell -NoProfile -ExecutionPolicy Bypass -File packaging/wails/make-installer.ps1
 
+  release:
+    summary: Installer for users, which takes the place of v0.5 and updates itself
+    deps: [syso, frontend]
+    cmds:
+      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X lownotes/internal/local.Published=yes" -o {{.BIN_DIR}}/release/{{.APP_NAME}}.exe .
+      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -X lownotes/internal/local.Published=yes" -o {{.BIN_DIR}}/release/lownotes-mcp.exe ./cmd/lownotes-mcp
+      - wails3 generate webview2bootstrapper -dir packaging/wails/nsis
+      - powershell -NoProfile -ExecutionPolicy Bypass -File packaging/wails/make-installer.ps1 -Release -Binary {{.BIN_DIR}}/release/{{.APP_NAME}}.exe -Bridge {{.BIN_DIR}}/release/lownotes-mcp.exe
+
   build:dev:
     summary: Development Go build (assets come from the Vite dev server)
     cmds:

@@ -41,14 +41,16 @@ Prepend Go to PATH in a fresh shell if needed: `C:\Program Files\Go\bin` and `%U
 | Release build | `wails3 task build` (= `bun run build`, `wails3 generate syso`, `go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"`) | `bin/LowNotes.exe` |
 | Backend-only release build | `wails3 task backend` | `bin/LowNotes.exe` |
 | Bridge for AI apps (the installer needs it) | `go build -tags production -trimpath -buildvcs=false -ldflags="-w -s" -o bin/lownotes-mcp.exe ./cmd/lownotes-mcp` | `bin/lownotes-mcp.exe` |
-| Installer | `wails3 task package` | `bin/LowNotes-amd64-installer.exe` — needs `makensis` (see below) |
+| Installer of a test build, apart from the real LowNotes | `wails3 task package` | `bin/LowNotes-amd64-test-installer.exe` — needs `makensis` (see below) |
+| Installer for users, which takes the place of v0.5 | `wails3 task release` | `bin/release/` — **its programs use the real settings of LowNotes** |
 | Dev mode | `wails3 task dev` (Vite on :1420 with HMR, Go rebuilt on `*.go` changes) | `bin/LowNotes-dev.exe` |
 | Go tests | `go test -count=1 ./...` | |
 | Frontend checks | `bun run check`, `bun test` | |
 
 Bench run: set `LOWNOTES_CONFIG_DIR`, `LOWNOTES_BENCH_OUT` (and optionally `LOWNOTES_BENCH_DELAY_MS`)
 and start `bin/LowNotes.exe`. Without `LOWNOTES_CONFIG_DIR` the settings live in
-`%APPDATA%\lowbloat\lownotes-v6-go\config\settings.json`, deliberately apart from the Rust app's.
+`%APPDATA%\lowbloat\lownotes-v6-go\config\settings.json`, deliberately apart from the Rust app's, except in a
+published build (see "From v0.5 to v6").
 
 ## Verified
 
@@ -321,9 +323,9 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - `internal/updates`: the same `latest.json`, key, signatures and rules by kind of installation as v0.5.
   `internal/backend/updates.go`: the commands. The package is verified after the download and again before installing.
 - **A build looks for updates only when it is made to be published**, or it would replace itself by a published v0.5:
-  `-ldflags "-X lownotes/internal/updates.Feed=https://github.com/LowBloat/LowNotes/releases/latest/download/latest.json"`.
+  `-ldflags "-X lownotes/internal/local.Published=yes"`, as `wails3 task release` does.
   The .deb, .rpm and AppImage builds also need `-X lownotes/internal/updates.Package=deb` (or `rpm`, `appimage`).
-  No script or workflow passes these yet.
+  No script or workflow makes these yet.
 - Different from v0.5: a signature without a version, or with another one, is refused, so releases must be signed with
   `tauri signer sign --app-version`; .deb and .rpm are installed only through `pkexec`, and LowNotes never asks for
   the password itself; on macOS an application folder that the user cannot write is not updated, as there is no
@@ -331,16 +333,43 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Windows: `project.nsi` takes `/UPDATE`: it asks nothing, waits up to 30 s for LowNotes to end, replaces it in the same
   folder, also when an AI app is running `lownotes-mcp.exe`, and opens the new version. The installer stays in the
   temporary folder until the next start.
-- **Open: from v0.5 to v6.** Tauri installs in `%LOCALAPPDATA%\LowNotes` with its own uninstall entry, and this installer
-  in `%LOCALAPPDATA%\Programs\LowNotes`, so updating v0.5 to v6 would leave both.
 - The progress in the dialog now moves: v0.5 reads the size from a property that Tauri's `Update` does not have.
 - Tests: `updates_test.go` in both packages, two e2e tests, and `gui-update.ts` in the spikes folder: a test build with
   its own name, key and local server updated itself from 0.5.4 to 9.9.9, 4.8 s from the click to the new window,
   with a package signed by Tauri's tool. Not tried: the published `latest.json`, Linux and macOS, where only the
   replacement of files was tested, on Windows.
 
+## From v0.5 to v6 (2026-12-22)
+
+- `local.Published`, set by the linker in the app and the bridge, makes a build take the place of v0.5: the same
+  settings, conversations and credential entries, written as v0.5 writes them. Nothing is copied, so on Windows going
+  back to v0.5 works too. Other builds keep their own folder and credentials.
+- With `-DLOWNOTES_RELEASE` the installer uses the folder, uninstall entry and shortcuts of Tauri's, so the programs
+  keep their paths: pinned icons, "Open with" and the AI apps go on working. It understands what v0.5's updater
+  passes (`/P /UPDATE /R /ARGS`). Without it, it installs "LowNotes v6 test", which used to replace the shortcuts of
+  the real one.
+- The uninstaller deletes only its own files; it used to delete the whole folder, whatever the user had in it. It
+  leaves the "Open with" entries of another LowNotes alone.
+- A published build started while a v0.5 is open hands over to it and ends (`openV05`, Windows only): both would use
+  the same identities. The opposite is not covered: v0.5 opens beside a running v6.
+- The data of the window is now in `webview` beside the settings (in the local data folder when published), not in
+  `%APPDATA%\LowNotes.exe`.
+- **Not carried over:** the zoom level and the positions of notes dragged in the graph, which v0.5 keeps inside its
+  WebView, for another address. Its folder `%LOCALAPPDATA%\dev.lowbloat.lownotes` stays. Nor does v6 complete a move
+  that a crash of v0.5 interrupted (`pending-moves`); v0.5 does when it opens that vault.
+- Verified with `gui-passage.ts` in the spikes folder: the real v0.5.4 in Tauri's installer with another name, replaced
+  as its updater does it, put back, and v6 installed by hand and removed (21 checks). `handover.ts` with
+  `handover_test.go.txt` (a test added with `-overlay`): v0.5.4 is asked to open the folder. Not tried: the button of
+  v0.5's updater itself, as its address and key are fixed in the program; Linux and macOS, which have no packages of v6.
+
 ## Not done, incomplete or different from the Rust app
 
+- **Windows Defender blocks the published `lownotes-mcp.exe`** (2026-12-22, `Trojan:Win32/Bearfoos.A!ml`, a verdict of
+  its machine learning), minutes after it was built and used in the tests. The same source without `local.Published`
+  is not blocked, `go mod verify` passes and its only dependencies are go-winio, wincred, go-keyring and x/sys, so a
+  false positive is likely, not proven. While it lasts, `wails3 task release` fails here. Nothing was excluded from
+  the scan. Before publishing: sign the programs and send the file to Microsoft for analysis.
+- No log file is written yet: "Open log folder" shows the settings folder.
 - Out of scope per the spec (stubbed): macOS menu bar.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.

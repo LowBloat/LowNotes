@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"lownotes/internal/local"
 )
 
 // The assistant answers with text. What it wants to change comes in fenced JSON
@@ -581,5 +583,5 @@ func (a *App) knownVault(id string) error {
 }
 
 func chatFile(vaultID string) string {
-	return filepath.Join(ConfigDir(), "chat-history", hashHex([]byte(vaultID))+".json")
+	return filepath.Join(local.DataDir(), "chat-history", hashHex([]byte(vaultID))+".json")
 }

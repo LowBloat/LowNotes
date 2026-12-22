@@ -18,12 +18,13 @@ import (
 
 	"github.com/jedisct1/go-minisign"
 	"golang.org/x/mod/semver"
+
+	"lownotes/internal/local"
 )
 
 // Set by the linker (-X lownotes/internal/updates.Feed=...).
 var (
-	// Feed is the address of latest.json, only set in a build to be published. The
-	// others look for nothing: they would replace themselves by a published one.
+	// Feed is another address of latest.json, for tests.
 	Feed string
 	// Key is the minisign public key of the project, as in tauri.conf.json.
 	Key = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMyNzNGMzkzRTk3M0JEMgpSV1RTTzVjK09UOG5BeThpcHZvZmF3UVltRDJmR0t2WjNrazdsUEt1blJrNWJPY2FwNUNUMmJYcgo="
@@ -36,6 +37,15 @@ const (
 	maxManifest = 4 << 20
 	maxPackage  = 1 << 30
 )
+
+// feed is empty in a build that is not to be published: it looks for nothing, or
+// it would replace itself by a published one.
+func feed() string {
+	if Feed == "" && local.Published != "" {
+		return "https://github.com/LowBloat/LowNotes/releases/latest/download/latest.json"
+	}
+	return Feed
+}
 
 type manifest struct {
 	Version   string `json:"version"`
@@ -90,10 +100,11 @@ func get(ctx context.Context, address, accept string) (*http.Response, error) {
 
 // newer reads latest.json, and returns nil when it has no newer version.
 func newer(ctx context.Context, current string) (*manifest, error) {
-	if Feed == "" {
+	address := feed()
+	if address == "" {
 		return nil, nil
 	}
-	response, err := get(ctx, Feed, "application/json")
+	response, err := get(ctx, address, "application/json")
 	if err != nil {
 		return nil, err
 	}
@@ -134,12 +145,12 @@ func Check(ctx context.Context, current string, policy Policy) (*Release, error)
 		return nil, fmt.Errorf("version %s has nothing for %s", found.Version, target)
 	}
 	// The signature protects the package; this keeps the download private too.
-	feed, feedErr := url.Parse(Feed)
+	from, feedErr := url.Parse(feed())
 	address, err := url.Parse(platform.URL)
 	if err := errors.Join(feedErr, err); err != nil {
 		return nil, err
 	}
-	if address.Scheme != "https" && address.Scheme != feed.Scheme {
+	if address.Scheme != "https" && address.Scheme != from.Scheme {
 		return nil, fmt.Errorf("version %s is not at a secure address", found.Version)
 	}
 	return &Release{Version: found.Version, Notes: found.Notes, url: platform.URL, signature: platform.Signature}, nil
