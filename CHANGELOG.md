@@ -6,6 +6,9 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 
 ## [Unreleased]
 
+### Fixed
+- **Restoring from the trash no longer hangs after two devices moved folders into each other.** When one device moved folder A into B while another moved B into A, restoring either folder, or a note inside them, never finished, and creating, renaming, deleting and syncing in that vault stayed blocked until the app was closed. The restore now finishes and both folders keep their notes on every device.
+
 ## [0.5.4] - 2026-11-27
 
 ### Changed

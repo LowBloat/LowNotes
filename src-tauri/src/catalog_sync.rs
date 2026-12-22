@@ -1142,8 +1142,15 @@ pub fn restore_selected(
             .cloned()
             .collect();
         // Restore any deleted ancestors too, without restoring unrelated siblings.
+        // Concurrent moves can leave two folders as each other's parent; the
+        // catalog breaks that cycle only in the resolved paths, so stop here
+        // at a parent already visited.
+        let mut visited = BTreeSet::new();
         let mut parent = target.location.parent.clone();
         while let Some(parent_id) = parent {
+            if !visited.insert(parent_id.clone()) {
+                break;
+            }
             let ancestor = resolved.get(&parent_id).context("history.unavailable")?;
             parent = ancestor.location.parent.clone();
             if ancestor.deleted() && !items.iter().any(|item| item.id == parent_id) {
@@ -1435,6 +1442,103 @@ mod tests {
             1
         );
         assert!(list_trash(root.path()).unwrap().is_empty());
+    }
+    #[test]
+    fn restore_finishes_when_two_folders_were_moved_into_each_other() {
+        let path_of = |root: &Path, id: &str| {
+            let entry = catalog::load(root).unwrap().resolve().unwrap()[id].clone();
+            assert!(!entry.deleted(), "{} is still deleted", entry.path);
+            entry.path
+        };
+        // What is deleted, and what is then picked in the trash.
+        for (deleted, restored) in [
+            ("top", "top"),
+            ("inner", "inner"),
+            ("top note", "top note"),
+            ("inner note", "inner note"),
+            ("top", "inner note"),
+        ] {
+            let a = tempfile::tempdir().unwrap();
+            let b = tempfile::tempdir().unwrap();
+            let manager = CrdtManager::new();
+            for root in [a.path(), b.path()] {
+                fs::create_dir_all(root.join("one")).unwrap();
+                fs::create_dir_all(root.join("two")).unwrap();
+                fs::write(root.join("one/n.md"), "text of n\n").unwrap();
+                fs::write(root.join("two/m.md"), "text of m\n").unwrap();
+            }
+            let baseline = prepare(a.path(), &manager, "a").unwrap();
+            merge(b.path(), &manager, &baseline, "b").unwrap();
+            let ids: BTreeMap<_, _> = baseline
+                .resolve()
+                .unwrap()
+                .into_values()
+                .map(|entry| (entry.path, entry.id))
+                .collect();
+            crate::structural::rename(a.path(), "one", "two/one", &manager, "a").unwrap();
+            crate::structural::rename(b.path(), "two", "one/two", &manager, "b").unwrap();
+            let sync = || {
+                merge(b.path(), &manager, &catalog::load(a.path()).unwrap(), "b").unwrap();
+                merge(a.path(), &manager, &catalog::load(b.path()).unwrap(), "a").unwrap();
+            };
+            sync();
+            let resolved = catalog::load(a.path()).unwrap().resolve().unwrap();
+            let (one, two) = (&resolved[&ids["one"]], &resolved[&ids["two"]]);
+            assert_eq!(one.location.parent.as_ref(), Some(&two.id));
+            assert_eq!(two.location.parent.as_ref(), Some(&one.id));
+            let (top, top_note, inner, inner_note) = if one.path.contains('/') {
+                ("two", "two/m.md", "one", "one/n.md")
+            } else {
+                ("one", "one/n.md", "two", "two/m.md")
+            };
+            let id_of = |name: &str| {
+                ids[match name {
+                    "top" => top,
+                    "top note" => top_note,
+                    "inner" => inner,
+                    _ => inner_note,
+                }]
+                .clone()
+            };
+            let before: BTreeMap<_, _> = ids
+                .values()
+                .map(|id| (id.clone(), path_of(a.path(), id)))
+                .collect();
+
+            delete(a.path(), &before[&id_of(deleted)], &manager, "a").unwrap();
+            sync();
+            assert!(!a.path().join(&before[&id_of(deleted)]).exists());
+            assert!(!b.path().join(&before[&id_of(deleted)]).exists());
+
+            // A restore that never returns must fail the test, not hang it.
+            let root = a.path().to_path_buf();
+            let id = id_of(restored);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (record, _) = restore_source(&root, &id).unwrap().unwrap();
+                let result = restore_selected(&root, &record, &id, &CrdtManager::new(), "a");
+                let _ = tx.send(result.map_err(|error| format!("{error:#}")));
+            });
+            let result = rx
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap_or_else(|error| panic!("restoring {restored} did not return: {error}"));
+            assert_eq!(result.unwrap().0, before[&id_of(restored)]);
+            sync();
+
+            // Picking one note brings back its folders, not the other note.
+            let other_note = (deleted, restored) == ("top", "inner note");
+            for root in [a.path(), b.path()] {
+                for (id, text) in [("one/n.md", "text of n\n"), ("two/m.md", "text of m\n")] {
+                    if other_note && id == top_note {
+                        assert!(!root.join(&before[&ids[id]]).exists());
+                        continue;
+                    }
+                    let path = path_of(root, &ids[id]);
+                    assert_eq!(path, before[&ids[id]]);
+                    assert_eq!(vault::read_note(root, &path).unwrap(), text);
+                }
+            }
+        }
     }
     #[test]
     fn empty_remote_directories_are_materialized_and_keep_identity_through_a_move() {
