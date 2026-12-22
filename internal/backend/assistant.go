@@ -166,15 +166,19 @@ func (e NoteEdit) apply(text string) (string, error) {
 	if err := e.check(); err != nil {
 		return "", err
 	}
-	at := strings.Index(text, e.OldText)
+	return replaceOnce(text, e.OldText, e.NewText)
+}
+
+func replaceOnce(text, before, after string) (string, error) {
+	at := strings.Index(text, before)
 	if at < 0 {
 		return "", cmdError("ai.editChanged")
 	}
-	_, first := utf8.DecodeRuneInString(e.OldText)
-	if strings.Contains(text[at+first:], e.OldText) { // also one that overlaps
+	_, first := utf8.DecodeRuneInString(before)
+	if strings.Contains(text[at+first:], before) { // also one that overlaps
 		return "", cmdError("ai.editAmbiguous")
 	}
-	return text[:at] + e.NewText + text[at+len(e.OldText):], nil
+	return text[:at] + after + text[at+len(before):], nil
 }
 
 // actionBlock finds the only block with this fence: the text without it, and

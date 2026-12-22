@@ -129,7 +129,13 @@ func mcpApp(t *testing.T) (a *App, vaultID string) {
 	must0(t, asError(invoke(a, "create_vault", obj{"pathStr": root, "name": "Vault"}, nil)))
 	vaultID = *a.settings.ActiveVaultID
 	t.Cleanup(a.StopMcp)
+	allowAI(t, a, "test", accessRead)
 	return a, vaultID
+}
+
+func allowAI(t *testing.T, a *App, name, access string) {
+	t.Helper()
+	must0(t, asError(invoke(a, "mcp_set_access", obj{"name": name, "title": "", "access": access}, nil)))
 }
 
 func shareVault(t *testing.T, a *App, enabled bool, ids ...string) {
@@ -161,12 +167,13 @@ func TestAnAIAppReadsTheSharedVault(t *testing.T) {
 	for _, tool := range c.request("tools/list", obj{})["result"].(map[string]any)["tools"].([]any) {
 		tool := tool.(map[string]any)
 		names = append(names, tool["name"].(string))
-		if tool["annotations"].(map[string]any)["readOnlyHint"] != true || tool["inputSchema"].(map[string]any)["type"] != "object" {
+		hints, changes := tool["annotations"].(map[string]any), []string{"append_to_note", "create_note", "delete_note", "edit_note", "move_note"}
+		if (hints["readOnlyHint"] == true) == slices.Contains(changes, tool["name"].(string)) || tool["inputSchema"].(map[string]any)["type"] != "object" {
 			t.Errorf("%v", tool)
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"get_backlinks", "get_links", "list_notes", "read_note", "search_notes"}) {
+	if !slices.Equal(names, []string{"append_to_note", "create_note", "delete_note", "edit_note", "get_backlinks", "get_links", "list_notes", "move_note", "open_brain", "read_note", "search_notes"}) {
 		t.Fatalf("tools: %q", names)
 	}
 
@@ -315,6 +322,11 @@ func TestANewTokenDisconnectsEveryAIApp(t *testing.T) {
 	if c.initialize()["result"] == nil {
 		t.Fatal("the new token does not work")
 	}
+	c.request("ping", obj{}) // answered after the question about the app
+	if len(a.settings.Mcp.Clients) != 0 || len(a.askingMcp()) != 1 {
+		t.Error("an app of the previous token is still allowed")
+	}
+	allowAI(t, a, "test", accessRead)
 	shareVault(t, a, true, vaultID) // nothing to restart
 	if _, failure := c.call("list_notes", obj{}); failure != "" {
 		t.Error(failure)

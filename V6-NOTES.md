@@ -455,3 +455,26 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Listing 10,000 notes takes 0.4 to 0.6 s on Windows, so there it waits for a notice of the system and costs nothing meanwhile.
   Linux and macOS list again every second, or less often in large vaults. **That was not tried on either.**
 - Verified in the real window with `spikes/pairing-interop/gui-map.ts` on a copy of 143 notes.
+
+## AI brain and permission of AI apps (2026-12-22)
+
+- `brain.go`: `open_brain` and the five tools that change notes, from the proposal for v0.5 (#127), and the notes a brain starts
+  with. `skills/brain.md` is what an AI reads about keeping it. `mcpaccess.go`: the permission of each app, kept in
+  `mcp.clients` of the settings, by the name in `clientInfo`. An app that nobody decided about waits up to 45 s for the
+  answer, as AI apps give up after a minute; the window comes to the front with its first request, not when it connects.
+- **A permission by app instead of the "Allow changes" switch of #127**, and one that only covers the folder `AI Brain`. The tools are always
+  listed: a refused call tells the AI what the user can change, which a missing tool does not.
+- Turning a brain on does not give any app a permission. Regenerating the token takes them all back.
+- **`[[Name]]` finds a note of another folder by its path or title, not by its file name**, unlike Obsidian, so AIs write links that lead
+  nowhere. The tools answer with `links_without_note`. The rule itself cannot change without v0.5: devices rewrite links alike.
+- Names that differ only in case are refused on Linux too: a new `B.md` beside `b.md` renamed the older note there.
+- The first checks on GitHub found that, a socket address too long for macOS (now in `/tmp`), and two tests that assumed too much.
+- Verified in the real window with `spikes/pairing-interop/gui-brain.ts`, and by three AIs in turn that had only the tools (`ai.ts`):
+  what the first one saved, the second one, which knew nothing, used in its answers. `append_to_note` with a heading, `not_in_index` and the
+  text about notes of the user come from what they stumbled on. **Not tried with Claude Desktop, Claude Code or another real AI app.**
+- **Links keep their accents.** v0.5 writes `[[Decis%C3%B5es/x]]` for every link with a letter outside ASCII, even when nothing moved. Now a
+  link that leads to the right note stays as it was written, and a rename writes the letters. When two devices wrote a link at the
+  same time the result is spelled as in v0.5: with two opinions, both versions would correct each other for ever. A paired v0.5 still
+  encodes them. Tried with `refs.ts`, v0.5 with v6 and v6 with v6.
+- Closing the window to the tray on a Linux without a tray (no `StatusNotifierWatcher`, as in GNOME) leaves only starting LowNotes again to
+  get it back, as in v0.5.

@@ -42,10 +42,12 @@ This document describes what LowNotes protects, against whom, and the limits tha
 - Remote providers receive the prompt and the note excerpts selected as context. Search sources receive the search query. Local providers (Ollama, LM Studio) keep this on the device.
 
 ### Local MCP clients and the models behind them
-The MCP server ([MCP.md](MCP.md)) lets AI apps on the same computer read the vault open in LowNotes.
-- Off by default. When on, it serves only the open vault, and only if that vault is shared in Settings. Every tool is read-only; paths inside `.lownotes/` and files that are not Markdown are refused.
-- The server listens on a per-user endpoint, never on the network: a named pipe whose DACL grants access to the current user's SID only and refuses remote clients, or a Unix socket (`0600`) in a folder only the user can enter (`0700`).
-- Clients authenticate before any MCP traffic with a 256-bit token, compared in constant time. The token lives in the OS credential store and reaches neither the webview nor the client's configuration files: `lownotes-mcp` reads it from the store itself. Regenerating it disconnects every client.
+The MCP server ([MCP.md](MCP.md)) lets AI apps on the same computer read the vault open in LowNotes and, with permission, change notes in it.
+- Off by default. When on, it serves only the open vault, and only if that vault is shared in Settings. Paths inside `.lownotes/` and files that are not Markdown are refused.
+- Each app needs the permission of the user, given in the LowNotes window: to read, to also change notes inside the folder `AI Brain`, or to change all notes. It is checked on every call, so taking it back works at once. Regenerating the token takes back all of them. **Apps are told apart by the name they give**, so this keeps honest apps in their limits and informs the user; it does not stop a program that lies about its name.
+- Changes go through the same code as those of the interface: they never leave the vault or touch `.lownotes/`, folders cannot be deleted, deleted notes go to the trash, and the history has the text from before each edit. All apps together can make 60 changes a minute.
+- The server listens on a per-user endpoint, never on the network: a named pipe whose DACL grants access to the current user's SID only and refuses remote clients, or a Unix socket (`0600`) in a folder only the user can enter (`0700`). When the settings folder is too long for the address of a socket, the folder is in `/tmp`, and both sides check that it belongs to the user.
+- Clients authenticate before any MCP traffic with a 256-bit token, compared in constant time. The token lives in the OS credential store and reaches neither the webview nor the client's configuration files: `lownotes-mcp` reads it from the store itself. Regenerating it disconnects every client, and each has to ask the user again.
 - Pipe names are machine-wide, so `lownotes-mcp` checks that the process serving the pipe runs as the same Windows user before it sends the token. The pipe is created as the first instance, so LowNotes refuses to serve on a name another process already holds.
 - Requests are bounded: 1 MiB per incoming line, 512 KiB of note text and 2 MiB per response, 8 clients at a time.
 - What a client reads goes to that client and to its AI provider, as with the assistant's providers above.
@@ -62,5 +64,5 @@ The MCP server ([MCP.md](MCP.md)) lets AI apps on the same computer read the vau
 - Path validation does not yet resolve symlinks and junctions inside the vault (roadmap B22).
 - Anyone with access to the unlocked operating system account can read the vault files and, through the OS credential store, the stored secrets.
 - Iroh discovery and relay services are third-party infrastructure.
-- An MCP client that also has other tools (commands, messages, browsing) can be steered by injected note text into acting on it or sending it elsewhere. Keep the MCP server off, or share only vaults you trust, when an AI app has such tools.
+- An MCP client that also has other tools (commands, messages, browsing) can be steered by injected note text into acting on it or sending it elsewhere. Keep the MCP server off, or share only vaults you trust, when an AI app has such tools. The same text can lead an app with permission to change notes into changing them; with the permission for the AI brain only, this stays inside that folder.
 - Any program running as the same user can obtain the MCP token through the OS credential store, as with the other stored secrets.

@@ -36,6 +36,8 @@ type Host interface {
 	// SetMenuBar shows the menus on macOS. The chosen entry goes to the page as the
 	// event "app:menu", with its ID.
 	SetMenuBar(menus []MenuEntry)
+	// ShowWindow brings the window to the front, also from the tray.
+	ShowWindow()
 	Quit()
 	Relaunch()
 }

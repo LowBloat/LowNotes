@@ -35,6 +35,7 @@ func (h *host) PickSave(string, string, string) (string, error) { return "", nil
 func (h *host) OpenURL(string) error                            { return nil }
 func (h *host) SetTrayLabels(_, _ string)                       {}
 func (h *host) SetMenuBar([]backend.MenuEntry)                  {}
+func (h *host) ShowWindow()                                     { h.print(map[string]any{"event": "window:show"}) }
 func (h *host) Quit()                                           {}
 func (h *host) Relaunch()                                       {}
 

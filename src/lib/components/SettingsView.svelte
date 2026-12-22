@@ -2,13 +2,13 @@
   import { onMount, untrack } from 'svelte';
   import { getVersion } from '@tauri-apps/api/app';
   import { openUrl } from '@tauri-apps/plugin-opener';
-  import { ArrowLeft, Bot, Check, Copy, Download, Globe2, Monitor, NotebookPen, Palette, Pencil, Plug, Plus, RefreshCw, Settings2, Sparkles, Trash2 } from 'lucide-svelte';
-  import { contextMenuSupported, fetchAiModels, mcpStatus, openLogFolder, regenerateMcpToken, retryCredentials, saveAiSettings, saveCloseToTray, saveContextMenu, saveImageUploadSettings, saveLanguage, saveLineWrapping, saveMcpSettings, saveRemoteImages, saveTheme, saveThemePalettes, saveUpdatePrefs, saveViewMode, saveWebSearchSettings } from '$lib/api';
+  import { ArrowLeft, Bot, Brain, Check, Copy, Download, Globe2, Monitor, NotebookPen, Palette, Pencil, Plug, Plus, RefreshCw, Settings2, Sparkles, Trash2 } from 'lucide-svelte';
+  import { contextMenuSupported, createAiBrain, fetchAiModels, getAppState, mcpStatus, openLogFolder, regenerateMcpToken, retryCredentials, saveAiSettings, saveCloseToTray, saveContextMenu, saveImageUploadSettings, saveLanguage, saveLineWrapping, saveMcpSettings, saveRemoteImages, saveTheme, saveThemePalettes, saveUpdatePrefs, saveViewMode, saveWebSearchSettings, setMcpAccess } from '$lib/api';
   import { appConfirm } from '$lib/dialogs.svelte';
   import { LOCALE_LABELS, SUPPORTED_LOCALES, locale, t, trError, ts, type LocaleCode } from '$lib/i18n';
-  import { claudeCodeCommand, mcpServersConfig } from '$lib/mcp-config';
+  import { claudeCodeCommand, mcpAppName, mcpServersConfig } from '$lib/mcp-config';
   import { BUILTIN_PALETTES, DEFAULT_PALETTE_ID, TOKEN_GROUPS, applyTheme, isHexColor, newCustomPalette, resolvePalette, themeVarsStyle, type ThemeToken } from '$lib/themes';
-  import type { AiProviderConfig, AiSettings, AppSettings, AppTheme, ImageUploadProvider, McpStatus, ThemePalette, ThemePalettesSettings, ViewMode, WebSearchSettings } from '$lib/types';
+  import type { AiProviderConfig, AiSettings, AppSettings, AppTheme, ImageUploadProvider, McpAccess, McpClient, McpStatus, ThemePalette, ThemePalettesSettings, ViewMode, WebSearchSettings } from '$lib/types';
 
 
   type Tab = 'general' | 'themes' | 'ai' | 'providers' | 'web' | 'mcp' | 'about';
@@ -56,6 +56,9 @@
   let copiedSnippet = $state('');
   const mcpEnabled = $derived(settings.mcp?.enabled ?? false);
   const sharedVaults = $derived<string[]>(settings.mcp?.vault_ids ?? []);
+  const mcpClients = $derived<McpClient[]>(settings.mcp?.clients ?? []);
+  const openVault = $derived(settings.vaults.find((vault: { id: string }) => vault.id === settings.active_vault_id));
+  const brainReady = $derived(Boolean(mcp?.brain && mcpEnabled && openVault && sharedVaults.includes(openVault.id)));
   const mcpSnippets = $derived(mcp?.bridge_path ? [
     { key: 'claudeDesktop', label: 'mcp.claudeDesktop', text: mcpServersConfig(mcp.bridge_path) },
     { key: 'claudeCode', label: 'mcp.claudeCode', text: claudeCodeCommand(mcp.bridge_path) },
@@ -143,7 +146,7 @@
     mcpStatus().then((value) => mcp = value).catch(() => {});
   }
   async function saveMcp(enabled: boolean, vaultIds: string[]) {
-    await persist(saveMcpSettings(enabled, vaultIds), { ...settings, mcp: { enabled, vault_ids: vaultIds } });
+    await persist(saveMcpSettings(enabled, vaultIds), { ...settings, mcp: { ...settings.mcp, enabled, vault_ids: vaultIds } });
     refreshMcp();
   }
   async function changeMcp(control: HTMLInputElement) {
@@ -158,9 +161,24 @@
     await saveMcp(mcpEnabled, control.checked ? [...others, id] : others);
     control.checked = (settings.mcp?.vault_ids ?? []).includes(id);
   }
+  /** Runs a change that the backend decides more about than this page. */
+  async function changeMcpSettings(action: Promise<void>) {
+    await persist(action, settings);
+    try {
+      onChange({ ...settings, mcp: (await getAppState()).settings.mcp });
+    } catch { /* the settings are read again when the app starts */ }
+    refreshMcp();
+  }
+  async function createBrain() {
+    if (openVault) await changeMcpSettings(createAiBrain(openVault.id, ts('mcp.brainGuideNote'), ts('mcp.brainIndexNote')));
+  }
+  async function changeAccess(client: McpClient, control: HTMLSelectElement) {
+    await changeMcpSettings(setMcpAccess(client, control.value as McpAccess));
+    control.value = mcpClients.find((known) => known.name === client.name)?.access ?? 'denied';
+  }
   async function regenerateToken() {
     if (!(await appConfirm(ts('mcp.regenerateConfirm'), { danger: true, confirmLabel: ts('mcp.regenerate') }))) return;
-    await persist(regenerateMcpToken(), settings);
+    await changeMcpSettings(regenerateMcpToken());
   }
   function copySnippet(key: string, text: string) {
     navigator.clipboard.writeText(text)
@@ -479,6 +497,20 @@
           </section>
         {:else if tab === 'mcp'}
           <section class="settings-section">
+            <h2>{$t('mcp.brain')}</h2><p>{$t('mcp.brainHint')}</p>
+            {#if !openVault}
+              <p>{$t('mcp.brainNoVault')}</p>
+            {:else if brainReady}
+              <div class="web-route-note" role="status"><Brain size={19} /><span>{$t('mcp.brainReady', { vault: openVault.name })}</span></div>
+              <div class="mcp-snippet">
+                <div class="mcp-snippet-head"><strong>{$t('mcp.brainInstructions')}</strong><button onclick={() => copySnippet('brain', $t('mcp.brainInstructionsText'))}>{#if copiedSnippet === 'brain'}<Check size={14} /> {$t('mcp.copied')}{:else}<Copy size={14} /> {$t('mcp.copy')}{/if}</button></div>
+                <pre class="mcp-snippet-text">{$t('mcp.brainInstructionsText')}</pre>
+              </div>
+            {:else}
+              <div class="settings-actions"><button class="settings-primary" onclick={() => void createBrain()} disabled={busy}><Brain size={15} /> {$t(mcp?.brain ? 'mcp.brainUse' : 'mcp.brainCreate', { vault: openVault.name })}</button></div>
+            {/if}
+          </section>
+          <section class="settings-section">
             <h2>{$t('mcp.title')}</h2><p>{$t('mcp.hint')}</p>
             <label class="setting-row setting-toggle"><div><strong>{$t('mcp.enable')}</strong><small>{$t('mcp.enableHint')}</small></div><input type="checkbox" checked={mcpEnabled} disabled={busy} onchange={(event) => void changeMcp(event.currentTarget)} /></label>
             {#if mcpEnabled && mcp}
@@ -490,6 +522,25 @@
             <h2>{$t('mcp.vaults')}</h2><p>{$t('mcp.vaultsHint')}</p>
             {#each settings.vaults as vault (vault.id)}
               <label class="setting-row setting-toggle"><div><strong>{vault.name}</strong><small>{vault.path}</small></div><input type="checkbox" checked={sharedVaults.includes(vault.id)} disabled={busy} onchange={(event) => void shareVault(vault.id, event.currentTarget)} /></label>
+            {/each}
+          </section>
+          <section class="settings-section">
+            <h2>{$t('mcp.apps')}</h2><p>{$t('mcp.appsHint')}</p>
+            {#each mcpClients as client (client.name)}
+              {@const name = mcpAppName(client) || $t('mcp.unnamedApp')}
+              <div class="setting-row"><div><strong>{name}</strong>{#if client.name && client.name !== name}<small>{client.name}</small>{/if}</div>
+                <div class="mcp-app-access">
+                  <select aria-label={$t('mcp.accessOf', { app: name })} value={client.access} disabled={busy} onchange={(event) => void changeAccess(client, event.currentTarget)}>
+                    <option value="denied">{$t('mcp.accessDenied')}</option>
+                    <option value="read">{$t('mcp.accessRead')}</option>
+                    <option value="brain">{$t('mcp.accessBrain')}</option>
+                    <option value="all">{$t('mcp.accessAll')}</option>
+                  </select>
+                  <button class="mcp-forget" title={$t('mcp.forget', { app: name })} aria-label={$t('mcp.forget', { app: name })} disabled={busy} onclick={() => void changeMcpSettings(setMcpAccess(client, ''))}><Trash2 size={15} /></button>
+                </div>
+              </div>
+            {:else}
+              <p>{$t('mcp.appsNone')}</p>
             {/each}
           </section>
           <section class="settings-section">

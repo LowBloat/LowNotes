@@ -22,6 +22,8 @@ export async function openVault(page: Page, options: {
   /** An update offered by the native updater when the app starts. */
   update?: { version: string; body: string };
   links?: LinkEdge[];
+  /** AI apps that connected before the window was there. */
+  mcpAsking?: Array<{ name: string; title: string; access: string }>;
   /** Whether the platform offers "Open with LowNotes". */
   contextMenu?: boolean;
 } = {}) {
@@ -36,6 +38,8 @@ export async function openVault(page: Page, options: {
   const reads: string[] = [];
   const historyActions: Array<{ command: string; args: Record<string, any> }> = [];
   let deleted = false;
+  let brain = false;
+  let asking = options.mcpAsking ?? [];
   let links = options.links ?? [];
   const recovered: string[] = [];
   const forgotten: string[] = [];
@@ -67,10 +71,10 @@ export async function openVault(page: Page, options: {
     skipped_version: '', active_vault_id: vault.id as string | null, vaults: [vault, ...(options.extraVaults ?? [])] as Array<Record<string, any>>, has_seen_welcome: true,
     ai: { active_provider_id: 'ollama', providers: [{ id: 'ollama', name: 'Ollama', base_url: 'http://localhost:11434/v1', selected_model: 'fixture', api_key: '', is_custom: false }], auto_link_notes: false },
     web_search: { sources: [] }, image_upload: { provider: 'local', imgur_client_id: '', local_default_applied: true },
-    mcp: { enabled: false, vault_ids: [] as string[] },
+    mcp: { enabled: false, vault_ids: [] as string[], clients: [] as { name: string; title: string; access: string }[] },
   };
   page.on('pageerror', error => errors.push(error.message));
-  const emit = (event: string, payload: Record<string, unknown>) => page.evaluate(({ event, payload }) => {
+  const emit = (event: string, payload: Record<string, unknown> | unknown[]) => page.evaluate(({ event, payload }) => {
     (window as typeof window & Record<string, any>)._wails.dispatchWailsEvent({ name: event, data: payload });
   }, { event, payload });
   const invoke = async (command: string, args: Record<string, any>): Promise<unknown> => {
@@ -88,9 +92,17 @@ export async function openVault(page: Page, options: {
       case 'take_open_request': { const result = openRequest; openRequest = null; return result; }
       case 'context_menu_supported': return options.contextMenu ?? false;
       case 'save_context_menu': settings.context_menu = args.enabled; return null;
-      case 'mcp_status': return { running: settings.mcp.enabled, requests: settings.mcp.enabled ? 2 : 0,
+      case 'mcp_status': return { brain, asking, running: settings.mcp.enabled, requests: settings.mcp.enabled ? 2 : 0,
         bridge_path: String.raw`C:\Program Files\LowNotes\lownotes-mcp.exe`, bridge_path_temporary: false };
-      case 'save_mcp_settings': settings.mcp = { enabled: args.enabled, vault_ids: args.vaultIds }; return null;
+      case 'save_mcp_settings': settings.mcp = { ...settings.mcp, enabled: args.enabled, vault_ids: args.vaultIds }; return null;
+      case 'mcp_create_brain': brain = true; settings.mcp = { ...settings.mcp, enabled: true, vault_ids: [args.vaultId] }; return null;
+      case 'mcp_set_access': {
+        const clients = settings.mcp.clients.filter(client => client.name !== args.name);
+        if (args.access) clients.push({ name: args.name, title: args.title, access: args.access });
+        settings.mcp = { ...settings.mcp, clients, vault_ids: args.vaultId && !['', 'denied'].includes(args.access) ? [args.vaultId] : settings.mcp.vault_ids };
+        asking = asking.filter(client => client.name !== args.name);
+        await emit('mcp:asking', asking); return null;
+      }
       case 'duplicate_note': {
         const created = /\.(?:md|markdown)$/.test(args.newPath) ? args.newPath : `${args.newPath}.md`;
         const copy = new Y.Doc(); copy.getText('content').insert(0, (documents.get(args.path) ?? doc).getText('content').toString());

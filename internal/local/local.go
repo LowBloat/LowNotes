@@ -32,7 +32,7 @@ func ReplacesV05() bool { return Published != "" && os.Getenv("LOWNOTES_CONFIG_D
 // one of its own.
 func ConfigDir() string {
 	if dir := os.Getenv("LOWNOTES_CONFIG_DIR"); dir != "" {
-		return dir
+		return filepath.Clean(dir) // the MCP bridge finds the app by it
 	}
 	if ReplacesV05() {
 		config, _ := v05Folders()

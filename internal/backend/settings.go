@@ -79,7 +79,9 @@ type ImageUploadSettings struct {
 type McpSettings struct {
 	Enabled  bool     `json:"enabled"`
 	VaultIDs []string `json:"vault_ids"`
-	Token    string   `json:"token"`
+	// The AI apps that the user allowed or refused.
+	Clients []McpClient `json:"clients"`
+	Token   string      `json:"token"`
 }
 
 type AppSettings struct {
@@ -156,7 +158,7 @@ func defaultSettings() AppSettings {
 		ImageUpload:    ImageUploadSettings{Provider: "local", LocalDefaultApplied: true},
 		UpdateCheck:    true,
 		CloseToTray:    true,
-		Mcp:            McpSettings{VaultIDs: []string{}},
+		Mcp:            McpSettings{VaultIDs: []string{}, Clients: []McpClient{}},
 	}
 }
 

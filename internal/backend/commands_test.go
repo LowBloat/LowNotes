@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/reearth/ygo/crdt"
@@ -15,6 +16,7 @@ type fakeHost struct {
 	tray   string
 	events []string
 	saveIn string // where PickSave saves; empty cancels
+	shown  atomic.Int32
 }
 
 func (h *fakeHost) Emit(name string, data any) {
@@ -33,6 +35,7 @@ func (h *fakeHost) OpenURL(string) error            { return nil }
 func (h *fakeHost) Quit()                           {}
 func (h *fakeHost) SetMenuBar([]MenuEntry)          {}
 func (h *fakeHost) SetTrayLabels(open, quit string) { h.tray = open + "|" + quit }
+func (h *fakeHost) ShowWindow()                     { h.shown.Add(1) }
 func (h *fakeHost) Relaunch()                       {}
 
 func call(t *testing.T, app *App, name string, args any) any {

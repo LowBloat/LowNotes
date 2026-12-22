@@ -77,6 +77,9 @@ func (h *host) WindowPainted(background string) {
 
 func (h *host) showOnce() { h.shown.Do(h.bringUp) }
 
+// ShowWindow is called when an AI app needs an answer of the user.
+func (h *host) ShowWindow() { h.show() }
+
 // show brings the window back from the tray, the taskbar or behind others.
 func (h *host) show() {
 	h.showOnce()

@@ -6,6 +6,14 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 
 ## [Unreleased]
 
+### Added
+- **AI brain.** **Settings → MCP server → Create AI brain** makes a folder in the vault where Claude and other AI apps keep what they should remember, as ordinary linked notes. See [docs/MCP.md](docs/MCP.md).
+- **AI apps ask before they get in.** When an app connects over MCP for the first time, LowNotes asks what it may do: only read, also write in the AI brain, or change all notes. Apps that were already connected have to ask too.
+- **AI apps can change notes**, with that permission: create, edit, append, move and delete to the trash. The history keeps the text from before each edit.
+
+### Fixed
+- **Links keep their accents.** A link such as `[[Decisões/Preço]]` was rewritten as `[[Decis%C3%B5es/Pre%C3%A7o]]`, even when nothing had moved.
+
 ## [0.5.4] - 2026-11-27
 
 ### Changed
