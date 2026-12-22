@@ -186,9 +186,12 @@ func (f *files) mergeCatalog(remote *catalog) error {
 
 // admitCatalog merges the catalog of another device, unless this one could not
 // have its files: once merged, nothing else would work until it could.
-func (f *files) admitCatalog(remote *catalog) error {
+func (f *files) admitCatalog(remote *catalog, device string) error {
 	return f.transact(func(c *catalog) (*catalog, error) {
 		next, err := c.merged(remote)
+		if err == nil {
+			err = next.reopenFolders(device)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -646,6 +646,40 @@ func TestACopyInARestoredFolderHasOneIdentity(t *testing.T) {
 	}
 }
 
+func TestANewNoteInAFolderMovedOutOfADeletedOne(t *testing.T) {
+	t.Parallel()
+	for name, meet := range map[string]func(a, b *replica){
+		"the mover first":   func(a, b *replica) { settle(a.t, a, b) },
+		"the deleter first": func(a, b *replica) { settle(a.t, b, a) },
+	} {
+		a, b, c := newReplica(t, "a"), newReplica(t, "b"), newReplica(t, "c")
+		a.create("y/C/sub/old.md", "old")
+		settle(t, a, b, c)
+		a.rename("y/C", "C")
+		a.create("C/sub/new.md", "made meanwhile")
+		b.delete("y")
+		meet(a, b)
+		settle(t, a, b, c)
+		for _, r := range []*replica{a, b, c} {
+			r.expect(map[string]string{"C/": "", "C/sub/": "", "C/sub/new.md": "made meanwhile"})
+			r.restart()
+			entries := must(r.vault.files.entries())
+			for _, e := range entries {
+				if parent := string(e.location.Parent); !e.deleted() && (!r.vault.files.exists(e.path) || parent != "" && entries[parent].deleted()) {
+					t.Errorf("%s: %s on %s", name, e.path, r.device)
+				}
+			}
+		}
+		// The folder can go for good now, and what was in it can come back.
+		c.delete("C")
+		settle(t, a, b, c)
+		a.expect(map[string]string{})
+		c.restore()
+		settle(t, a, b, c)
+		a.expect(map[string]string{"C/": "", "C/sub/": "", "C/sub/new.md": "made meanwhile"})
+	}
+}
+
 func TestRestoringFromFoldersMovedIntoEachOther(t *testing.T) {
 	t.Parallel()
 	a, b := newReplica(t, "a"), newReplica(t, "b")
@@ -832,6 +866,9 @@ func TestDevicesConvergeWhateverHappens(t *testing.T) {
 					e := r.vault.files.resolved[id]
 					if !e.deleted() && !r.vault.files.exists(e.path) {
 						t.Fatalf("%s lacks %s", r.device, e.path)
+					}
+					if parent := r.vault.files.resolved[string(e.location.Parent)]; !e.deleted() && parent != nil && parent.deleted() {
+						t.Fatalf("%s has %s in a deleted folder", r.device, e.path)
 					}
 				}
 			}

@@ -211,7 +211,7 @@ func (f *files) receiveCatalog(remote *catalog, device string) (int, error) {
 	if err := f.prepare(device); err != nil {
 		return 0, err
 	}
-	if err := inOrder(func() error { return f.admitCatalog(remote) }, func() error { return f.step("catalog") }); err != nil {
+	if err := inOrder(func() error { return f.admitCatalog(remote, device) }, func() error { return f.step("catalog") }); err != nil {
 		return 0, err
 	}
 	return f.materialize(device)

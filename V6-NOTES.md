@@ -249,9 +249,11 @@ a computer, macOS and Linux at run time, including the content policy on their o
   `TestACopyInARestoredFolderHasOneIdentity`). v0.5 derives the same identity (`seed_generated`), so a
   device with it can still send an empty one.
 
-- **Open:** with seed 2013 (about 3 of 4 runs; also before the fix above) one device keeps a
-  "C (conflict ...).md" in a restored folder that the others do not have. The same text is in a
-  "(deleted conflict ...)" copy on all of them, so no text is lost.
+- Seed 2013: one device deletes a folder while another moves a subfolder out of it and makes a note there. The
+  subfolder was deleted and the note was not, so the note was taken away with the folder or left on one device.
+  Whoever merges the two histories now restores the subfolder (`reopenFolders`), with only what the deletion had
+  not seen. v0.5 has the same rule and gets the operation from v6. Test: `TestANewNoteInAFolderMovedOutOfADeletedOne`,
+  and the same case in `structure.ts` with v0.5.4.
 
 ## Export to Word and PDF (2026-12-22)
 

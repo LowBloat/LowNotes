@@ -453,6 +453,36 @@ func (c *catalog) acknowledge(device string, applied idSet) error {
 	return nil
 }
 
+// reopenFolders brings back the deleted folders of what is not deleted. One
+// device deletes a folder while another moves a subfolder out of it and makes a
+// note there: the subfolder was seen by the deletion, the note was not and is no
+// longer inside. v0.5 resolves it the same way, so an operation it knows settles
+// it for everyone. Two devices that do this at once add the same locations.
+func (c *catalog) reopenFolders(author string) error {
+	resolved, err := c.resolve()
+	if err != nil {
+		return err
+	}
+	folders := map[string]location{}
+	for _, e := range resolved {
+		if e.deleted() {
+			continue
+		}
+		// Folders moved into each other have no last parent.
+		seen := idSet{}
+		for id := string(e.location.Parent); id != "" && !seen.has(id); id = string(resolved[id].location.Parent) {
+			if seen[id] = struct{}{}; resolved[id].deleted() {
+				folders[id] = resolved[id].location
+			}
+		}
+	}
+	if len(folders) == 0 {
+		return nil
+	}
+	_, err = c.push(author, change{Kind: changeRestore, Locations: folders})
+	return err
+}
+
 func (c *catalog) operationIDs() idSet { return setOf(slices.Collect(maps.Keys(c.Operations))...) }
 
 func kindName(isDir bool) string {
