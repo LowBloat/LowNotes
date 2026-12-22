@@ -192,6 +192,7 @@ func loadSettings() AppSettings {
 	if settings.Vaults == nil {
 		settings.Vaults = []VaultConfig{}
 	}
+	settings.ImageUpload.normalize()
 	if settings.ThemePalettes.ActivePaletteID == "" {
 		settings.ThemePalettes.ActivePaletteID = "lowbloat"
 	}

@@ -74,6 +74,9 @@ func (s *syncedVault) MergeCatalog(remote json.RawMessage) (raw json.RawMessage,
 
 func (s *syncedVault) Manifest() (manifest p2p.Manifest, copied bool, err error) {
 	manifest = p2p.Manifest{}
+	for _, image := range s.vault.images.list() {
+		manifest[image.Path] = image
+	}
 	err = s.vault.do(func(f *files) error {
 		err := f.manifest(manifest)
 		copied, f.copied = f.copied, false
@@ -147,14 +150,15 @@ func (f *files) manifest(manifest p2p.Manifest) error {
 			add(p2p.FileMeta{Path: path, Modified: uint64(modifiedAt(f.path(path)) / 1e6), Size: uint64(len(data)), Hash: hashHex(data)})
 		}
 	}
-	for _, image := range f.images() {
-		add(image)
-	}
 	return nil
 }
 
 // Read returns a file of the manifest as it is now, and the note it belongs to.
 func (s *syncedVault) Read(path string) (id string, data []byte, err error) {
+	if name, ok := strings.CutPrefix(path, imagesFolder+"/"); ok {
+		data, err = s.vault.images.load(name)
+		return "", data, err
+	}
 	err = s.vault.do(func(f *files) error {
 		note := path
 		if data, err = os.ReadFile(f.path(path)); err != nil {
@@ -197,7 +201,7 @@ func (s *syncedVault) Write(id, path string, data []byte, live bool) (changed, c
 		case path == linksFile || path == linkOperationsFile:
 			r.changed, err = f.receiveLinks(path, data)
 		case strings.HasPrefix(path, imagesFolder+"/"):
-			r.changed, err = f.receiveImage(path, data)
+			r.changed, err = s.vault.images.add(strings.TrimPrefix(path, imagesFolder+"/"), data)
 		default:
 			r, err = f.receiveNote(id, path, data, live)
 		}

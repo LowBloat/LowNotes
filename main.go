@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
@@ -85,19 +86,30 @@ func parseHex(value string) (application.RGBA, bool) {
 	return application.NewRGB(uint8(n>>16), uint8(n>>8), uint8(n)), true
 }
 
+// content is what the window loads: the interface and the pictures of the notes.
+func content(app *backend.App) http.Handler {
+	pages, images := application.AssetFileServerFS(assets), app.Images()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == backend.ImagesPath || strings.HasPrefix(r.URL.Path, backend.ImagesPath+"/") {
+			images.ServeHTTP(w, r)
+			return
+		}
+		pages.ServeHTTP(w, r)
+	})
+}
+
 func main() {
 	h := &host{}
-	bridge := &Bridge{}
+	bridge := &Bridge{app: backend.New(h)}
 	app := application.New(application.Options{
 		Name:        "LowNotes",
 		Description: "Local-first Markdown notes",
 		Services:    []application.Service{application.NewService(bridge)},
-		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		Assets:      application.AssetOptions{Handler: content(bridge.app)},
 		Windows:     application.WindowsOptions{},
 		OnShutdown:  func() { bridge.app.StopNetwork() },
 	})
 	h.app = app
-	bridge.app = backend.New(h)
 
 	// Frameless, maximized and hidden until the themed page asks to be shown.
 	h.window = app.Window.NewWithOptions(application.WebviewWindowOptions{

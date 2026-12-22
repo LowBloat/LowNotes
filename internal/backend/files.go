@@ -20,10 +20,11 @@ import (
 // openVault is the only way to a vault's files. One change runs at a time: a
 // local edit, an edit from another device or a structural change.
 type openVault struct {
-	id    atomic.Value // string, in the settings
-	mu    sync.Mutex
-	clean bool // nothing is left of an interrupted change
-	files files
+	id     atomic.Value // string, in the settings
+	mu     sync.Mutex
+	clean  bool // nothing is left of an interrupted change
+	files  files
+	images *imageStore
 }
 
 // files has every operation on a vault. Whoever holds one holds the lock.
@@ -51,7 +52,7 @@ type files struct {
 }
 
 func newOpenVault(root string) *openVault {
-	return &openVault{files: files{root: root, docs: map[string]*crdt.Doc{}, records: map[string][]trashedItem{}, kept: map[string]lastVersion{}, listed: map[string]listedNote{}, scanned: map[string]*noteLinks{}, looked: map[string]bool{}}}
+	return &openVault{images: &imageStore{root: root}, files: files{root: root, docs: map[string]*crdt.Doc{}, records: map[string][]trashedItem{}, kept: map[string]lastVersion{}, listed: map[string]listedNote{}, scanned: map[string]*noteLinks{}, looked: map[string]bool{}}}
 }
 
 func (f *files) step(name string) error {

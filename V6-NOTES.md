@@ -217,11 +217,31 @@ a computer, macOS and Linux at run time, including the content policy on their o
   turns, read the same history, restore and clean up what the other left, then restore on paired
   devices); `gui-history.ts` (the dialog in the real window).
 
+## Pictures in notes (2026-12-22)
+
+- `images.go` (store, addresses for the page), `shrink.go`, `imagehosts.go` (Catbox, Imgur) and
+  `oldimages.go` port `local_images.rs` and `image_upload.rs`. Links in notes are the same.
+- Each picture is a file, `.lownotes/images/<hash>.<format>`, instead of a row in an SQLite file. The
+  database of v0.5 is read, never written, by a small reader of our own: every picture is checked
+  against its hash. Its pictures are copied when first needed, so an old vault takes the space twice
+  until someone removes `images.sqlite3`. v0.5 does not see what v6 pastes into the same folder; it
+  does get it by synchronizing.
+- The page loads them from `/lownotes-image/<vault>/<name>` and posts pasted bytes to `/lownotes-image`,
+  both on its own origin: no exception in the content policy, and no 50 MB inside JSON.
+- PNG and BMP become lossless WebP when that is smaller; the result is decoded and compared first.
+  Different from v0.5 on purpose: JPEG, GIF and WebP are never encoded again, nor is a PNG with 16
+  bits, a colour profile or an orientation. v0.5 reduces 16 bits to 8.
+- The encoder (`nativewebp`, pure Go) is slow: 2.5 s for 1920x1080 from paste to preview. Above 2.5
+  million pixels PNG is used instead, which gives bigger files than v0.5.
+- A damaged picture is set aside as `.damaged`, and a paired device sends it again.
+- Tests: `images_test.go`; `../spikes/pairing-interop/images.ts` (a vault of v0.5.4 opened in v6, then
+  both paired) and `gui-images.ts` (pasting in the real window). Uploads were tested against a local
+  server only, never the real Catbox or Imgur.
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): MCP, updater, SQLite image store and local
-  images (`convertFileSrc` points at an unserved path), AI/RAG/web search, export, "Open with",
-  tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
+- Out of scope per the spec (stubbed): MCP, updater, AI/RAG/web search, export (with
+  `load_export_image`), "Open with", tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
 - The updater is not ported: two e2e tests about it are marked `fixme`.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.

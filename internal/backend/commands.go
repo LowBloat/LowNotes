@@ -598,7 +598,12 @@ func init() {
 			v.OptInApplied = true
 			s.WebSearch = v
 		}),
-		"save_image_upload_settings": setting(func(s *AppSettings, v ImageUploadSettings) { s.ImageUpload = v }),
+		"save_image_upload_settings": cmd(func(a *App, args struct{ Settings ImageUploadSettings }) (any, error) {
+			if err := args.Settings.check(); err != nil {
+				return nil, err
+			}
+			return a.update(func(s *AppSettings) error { s.ImageUpload = args.Settings; return nil })
+		}),
 
 		// Versions and trash.
 		"history_list": inNamedVault(func(a *App, v activeVault, f *files, args struct{ Path string }) (any, error) {
@@ -693,7 +698,6 @@ func init() {
 			return a.removePeer(args.EndpointID)
 		}),
 		"search_vault_rag":          value([]any{}),
-		"upload_clipboard_image":    notPorted,
 		"fetch_ai_models":           notPorted,
 		"ai_chat_query":             notPorted,
 		"ai_save_draft":             notPorted,

@@ -9,10 +9,9 @@ export interface InvokeOptions {
   headers?: Record<string, string>;
 }
 
-export async function invoke<T>(cmd: string, args: InvokeArgs = {}, _options?: InvokeOptions): Promise<T> {
+export async function invoke<T>(cmd: string, args: InvokeArgs = {}, options?: InvokeOptions): Promise<T> {
   if (args instanceof Uint8Array || args instanceof ArrayBuffer || Array.isArray(args)) {
-    // Raw-body commands (clipboard image upload) are not ported.
-    throw 'not ported';
+    return (await postImage(args, options)) as T;
   }
   try {
     return (await Call.ByName('main.Bridge.Invoke', cmd, args)) as T;
@@ -22,9 +21,27 @@ export async function invoke<T>(cmd: string, args: InvokeArgs = {}, _options?: I
   }
 }
 
-/** Local images are served by a protocol that is not ported. */
+/** Local images are served by the backend, on the address of the page. */
 export function convertFileSrc(filePath: string, protocol = 'asset'): string {
   return `/${protocol}/${encodeURI(filePath)}`;
+}
+
+/** upload_clipboard_image, the only command that takes bytes. They go as they are, not as JSON. */
+async function postImage(bytes: number[] | ArrayBuffer | Uint8Array, options?: InvokeOptions): Promise<string> {
+  const query = new URLSearchParams({
+    provider: options?.headers?.['x-upload-provider'] ?? '',
+    vault: options?.headers?.['x-vault-id'] ?? '',
+  });
+  let response: Response, text: string;
+  try {
+    const body = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes);
+    response = await fetch(`/lownotes-image?${query}`, { method: 'POST', body });
+    text = await response.text();
+  } catch {
+    throw 'errors.imageInvalid';
+  }
+  if (!response.ok) throw text.startsWith('errors.') ? text : 'errors.imageInvalid';
+  return text;
 }
 
 export function isTauri(): boolean {
