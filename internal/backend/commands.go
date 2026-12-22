@@ -3,6 +3,7 @@ package backend
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -138,6 +139,23 @@ func inVault[T any](run func(a *App, v activeVault, f *files, args T) (any, erro
 		})
 		return result, err
 	})
+}
+
+// inNamedVault is inVault for a command that says which vault it is for: the
+// user may have opened another one meanwhile.
+func inNamedVault[T any](run func(a *App, v activeVault, f *files, args T) (any, error)) handler {
+	return func(a *App, raw json.RawMessage) (any, error) {
+		named, err := decode[struct{ VaultID string }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return inVault(func(a *App, v activeVault, f *files, args T) (any, error) {
+			if v.id != named.VaultID {
+				return nil, cmdError("ai.vaultChanged")
+			}
+			return run(a, v, f, args)
+		})(a, raw)
+	}
 }
 
 // restructure is inVault for a change that other devices learn by
@@ -582,13 +600,63 @@ func init() {
 		}),
 		"save_image_upload_settings": setting(func(s *AppSettings, v ImageUploadSettings) { s.ImageUpload = v }),
 
+		// Versions and trash.
+		"history_list": inNamedVault(func(a *App, v activeVault, f *files, args struct{ Path string }) (any, error) {
+			return f.history(cleanRel(args.Path), v.device)
+		}),
+		"history_version": inNamedVault(func(a *App, v activeVault, f *files, args struct{ NoteID, VersionID string }) (any, error) {
+			version, err := f.version(args.NoteID, args.VersionID)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"summary": version.summary(), "content": version.Content}, nil
+		}),
+		"history_apply": inNamedVault(func(a *App, v activeVault, f *files, args struct {
+			NoteID, ExpectedHash string
+			VersionID, Content   *string
+		}) (any, error) {
+			if (args.VersionID == nil) == (args.Content == nil) {
+				return nil, errors.New("invalid history action")
+			}
+			if args.VersionID != nil {
+				version, err := f.version(args.NoteID, *args.VersionID)
+				if err != nil {
+					return nil, err
+				}
+				args.Content = &version.Content
+			}
+			path, state, changed, err := f.applyText(args.NoteID, *args.Content, args.ExpectedHash)
+			if err == nil && changed {
+				a.emitCrdt(v.id, path, state)
+				a.broadcastNote(v.id, path)
+				a.syncNow(v.id)
+			}
+			return path, err
+		}),
+		"history_trash_read": inNamedVault(func(a *App, v activeVault, f *files, args struct{ RecordID, NoteID string }) (any, error) {
+			return f.readTrash(args.RecordID, args.NoteID)
+		}),
+		"history_trash_restore": inNamedVault(func(a *App, v activeVault, f *files, args struct{ RecordID, NoteID string }) (any, error) {
+			restored, err := f.restoreSelected(args.RecordID, args.NoteID, v.device)
+			if err != nil {
+				return nil, err
+			}
+			a.syncNow(v.id)
+			return restored, nil
+		}),
+		"history_retention_save": inNamedVault(func(a *App, v activeVault, f *files, args struct{ Policy retentionPolicy }) (any, error) {
+			return nil, f.saveRetention(args.Policy)
+		}),
+		"history_cleanup": inNamedVault(func(a *App, v activeVault, f *files, args struct{ Apply bool }) (any, error) {
+			return f.cleanHistory(a.vaultPeers(v.id), args.Apply, nowMs())
+		}),
+
 		// Stubs: not ported in this experiment.
 		"take_open_request":      value(nil),
 		"context_menu_supported": value(false),
 		"save_context_menu":      ok,
 		"save_mcp_settings":      ok,
 		"mcp_regenerate_token":   ok,
-		"history_retention_save": ok,
 		"mcp_status": value(map[string]any{
 			"running": false, "requests": 0, "bridge_path": nil, "bridge_path_temporary": false,
 		}),
@@ -624,16 +692,7 @@ func init() {
 		"network_remove_peer": cmd(func(a *App, args struct{ EndpointID string }) (any, error) {
 			return a.removePeer(args.EndpointID)
 		}),
-		"history_list": value(map[string]any{
-			"note": nil, "versions": []any{}, "trash": []any{},
-			"retention": map[string]any{"versions_days": nil, "trash_days": nil},
-		}),
 		"search_vault_rag":          value([]any{}),
-		"history_version":           notPorted,
-		"history_apply":             notPorted,
-		"history_trash_read":        notPorted,
-		"history_trash_restore":     notPorted,
-		"history_cleanup":           notPorted,
 		"upload_clipboard_image":    notPorted,
 		"fetch_ai_models":           notPorted,
 		"ai_chat_query":             notPorted,

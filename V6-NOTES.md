@@ -199,9 +199,27 @@ Known limits:
 Not tested: synchronization and live editing across two real networks (only pairing was), real sleep of
 a computer, macOS and Linux at run time, including the content policy on their origin.
 
+## History, trash and retention (2026-12-21)
+
+- `history.go` ports `note_history.rs` and the trash part of `history_commands.rs`; `retention.go` ports
+  `retention.rs`. Same files in the vault: `.lownotes/versions/`, `trash/`, `history-settings.json`.
+  They stay on the device.
+- The text a save replaces is kept once a minute while typing, and always before a version or a merge is
+  applied. Applying one is a new edit, which other devices merge.
+- Nothing expires unless the user sets a number of days. Then the app checks when it starts and every
+  15 minutes. Trash that a paired device does not know of yet is kept.
+- Different from v0.5 on purpose: a damaged version does not stop the note from being saved; trash is
+  checked before the catalog changes, so a damaged item cannot leave the vault half restored; damaged
+  or unexpected files are counted as protected and never removed; a clock that was ahead does not stop
+  new versions; damaged retention settings mean "keep everything".
+- As in v0.5, a change made by another program is not kept as a version: what it replaced was already gone.
+- Tests: `history_test.go`; `../spikes/pairing-interop/history.ts` (v0.5.4 and v6 open the same vault in
+  turns, read the same history, restore and clean up what the other left, then restore on paired
+  devices); `gui-history.ts` (the dialog in the real window).
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): history/retention, MCP, updater, SQLite image store and local
+- Out of scope per the spec (stubbed): MCP, updater, SQLite image store and local
   images (`convertFileSrc` points at an unserved path), AI/RAG/web search, export, "Open with",
   tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
 - The updater is not ported: two e2e tests about it are marked `fixme`.

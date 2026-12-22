@@ -54,6 +54,9 @@ func (f *files) commitNote(path, content string, state []byte) error {
 	if err == nil {
 		hash := hashHex(previous)
 		intent.PreviousHash = &hash
+		if err := f.keepVersion(path, previous, content, false); err != nil {
+			return err
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

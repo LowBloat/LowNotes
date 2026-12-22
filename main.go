@@ -115,6 +115,7 @@ func main() {
 	})
 
 	go bridge.app.StartNetwork(p2p.BindIroh)
+	go bridge.app.KeepRetention()
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

@@ -38,6 +38,7 @@ type files struct {
 	places   map[string]string // as in the file with placesAs
 	placesAs [2]int64
 	records  map[string][]trashedItem // what each trash record holds
+	kept     map[string]lastVersion   // by note id
 	listed   map[string]listedNote    // notes as last offered to a device
 	copied   bool                     // a copy was made since the last manifest
 	scanned  map[string]*noteLinks    // by vault path
@@ -50,7 +51,7 @@ type files struct {
 }
 
 func newOpenVault(root string) *openVault {
-	return &openVault{files: files{root: root, docs: map[string]*crdt.Doc{}, records: map[string][]trashedItem{}, listed: map[string]listedNote{}, scanned: map[string]*noteLinks{}, looked: map[string]bool{}}}
+	return &openVault{files: files{root: root, docs: map[string]*crdt.Doc{}, records: map[string][]trashedItem{}, kept: map[string]lastVersion{}, listed: map[string]listedNote{}, scanned: map[string]*noteLinks{}, looked: map[string]bool{}}}
 }
 
 func (f *files) step(name string) error {

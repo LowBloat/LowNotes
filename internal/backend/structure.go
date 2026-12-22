@@ -981,6 +981,11 @@ func (t trashedItem) compare(o trashedItem) int {
 	return cmp.Or(cmp.Compare(t.createdMs, o.createdMs), cmp.Compare(t.clock, o.clock), strings.Compare(t.record, o.record))
 }
 
+// brings tells whether another item comes back along with this one.
+func (t trashedItem) brings(o trashedItem) bool {
+	return t.item.ID == o.item.ID || t.item.IsDir && t.record == o.record && strings.HasPrefix(o.item.Old, t.item.Old+"/")
+}
+
 // trashed has the newest archive of each identity ever deleted here.
 func (f *files) trashed() (map[string]trashedItem, error) {
 	latest := map[string]trashedItem{}
@@ -1065,14 +1070,37 @@ func (f *files) restoreLatest(device string) (*restoredItem, error) {
 	if err != nil || len(list) == 0 {
 		return nil, err
 	}
-	target := list[0]
+	return f.restore(list[0], trashed, device)
+}
+
+// restoreSelected brings back what the user chose in the trash.
+func (f *files) restoreSelected(record, id, device string) (*restoredItem, error) {
+	if err := f.prepare(device); err != nil {
+		return nil, err
+	}
+	_, trashed, err := f.restorable()
+	if err != nil {
+		return nil, err
+	}
+	target, ok := trashed[id]
+	if !ok || target.record != record {
+		return nil, errHistoryUnavailable
+	}
+	return f.restore(target, trashed, device)
+}
+
+func (f *files) restore(target trashedItem, trashed map[string]trashedItem, device string) (*restoredItem, error) {
 	entries, err := f.entries()
 	if err != nil {
 		return nil, err
 	}
 	items := map[string]structureItem{}
 	for id, t := range trashed {
-		if id == target.item.ID || target.item.IsDir && t.record == target.record && strings.HasPrefix(t.item.Old, target.item.Old+"/") {
+		if target.brings(t) {
+			// Before the catalog says that it is back and every device expects it.
+			if _, err := f.checkTrashed(t); err != nil {
+				return nil, err
+			}
 			items[id] = t.item
 		}
 	}
@@ -1125,6 +1153,6 @@ func (f *files) restoreLatest(device string) (*restoredItem, error) {
 	if entries, err = f.entries(); err != nil {
 		return nil, err
 	}
-	list, _, err = f.restorable()
+	list, _, err := f.restorable()
 	return &restoredItem{entries[target.item.ID].path, target.item.IsDir, len(list) > 0}, err
 }

@@ -452,7 +452,7 @@ func TestAnotherProgramEditsDuringARecovery(t *testing.T) {
 	t.Parallel()
 	r := newReplica(t, "a")
 	r.create("a.md", "before")
-	r.crashAt(0, func(f *files) error { _, _, err := f.replaceNote("a.md", "saved"); return err })
+	r.crashAt(1, func(f *files) error { _, _, err := f.replaceNote("a.md", "saved"); return err }) // after the version and the intent
 	r.write("a.md", "external")
 	r.do(func(*files) error { return nil })
 	r.expect(map[string]string{"a.md": "saved", conflictPath("a.md", "external"): "external"})

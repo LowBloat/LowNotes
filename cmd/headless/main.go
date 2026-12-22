@@ -44,6 +44,7 @@ func main() {
 	app := backend.New(h)
 	app.StartNetwork(p2p.BindIroh)
 	defer app.StopNetwork()
+	go app.KeepRetention()
 	lines := bufio.NewScanner(os.Stdin)
 	lines.Buffer(nil, 1<<20)
 	for lines.Scan() {
