@@ -24,7 +24,10 @@ fi
 kill "$program"
 wait "$program" || true
 rm -rf "$LOWNOTES_CONFIG_DIR" || true
-if ! grep -q "LowNotes started" <<< "$log" || grep "level=ERROR" <<< "$log"; then
+# A desktop without a tray, as the one of the checks, is no failure.
+errors=$(grep "level=ERROR" <<< "$log" | grep -v "org.kde.StatusNotifierWatcher" || true)
+if ! grep -q "LowNotes started" <<< "$log" || [[ -n "$errors" ]]; then
+  echo "$errors" >&2
   echo "LowNotes did not start well." >&2
   exit 1
 fi

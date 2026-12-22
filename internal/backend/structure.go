@@ -830,6 +830,12 @@ func (c *catalog) create(path string, isDir bool, author string) (id string, kno
 			parent, known = optional(e.id), true
 			return nil
 		}
+		// Some file systems tell them apart, but the devices of others get them too.
+		if e := sameName(resolved, prefix, ""); e != nil && e.isDir != dir && prefix != path {
+			return cmdError("errors.targetExists") // a note is no folder
+		} else if e != nil {
+			return cmdError("errors.noteExists")
+		}
 		id := randomID()
 		c.add(author, change{Kind: changeCreate, ID: id, Entry: &entry{dir, location{parent, name}}})
 		parent, known = optional(id), false
@@ -839,6 +845,16 @@ func (c *catalog) create(path string, isDir bool, author string) (id string, kno
 		err = c.validate()
 	}
 	return string(parent), known, err
+}
+
+// sameName finds another note or folder whose path differs only in case.
+func sameName(entries map[string]*resolvedEntry, path, except string) *resolvedEntry {
+	for id, e := range entries {
+		if id != except && !e.deleted() && strings.EqualFold(e.path, path) {
+			return e
+		}
+	}
+	return nil
 }
 
 func (f *files) renameItem(from, to, device string) error {
@@ -875,6 +891,13 @@ func (f *files) renameItem(from, to, device string) error {
 			if err := c.adopt(from, device); err != nil {
 				return nil, err
 			}
+		}
+		before, err := c.resolve()
+		if err != nil {
+			return nil, err
+		}
+		if sameName(before, to, id) != nil {
+			return nil, cmdError("errors.targetExists")
 		}
 		folder, name := splitPath(to)
 		at := location{Name: name}

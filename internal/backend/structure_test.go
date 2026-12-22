@@ -1040,3 +1040,22 @@ func TestMaintenanceIsNotAnEdit(t *testing.T) {
 		t.Fatal("link maintenance counts as writing")
 	}
 }
+
+func TestNamesThatDifferOnlyInCaseAreTheSameName(t *testing.T) {
+	t.Parallel()
+	a := newReplica(t, "a")
+	a.create("Notes/a.md", "a")
+	a.create("b.md", "b")
+	text := "new"
+	for _, change := range []func(f *files) error{
+		func(f *files) error { return f.createItem("B.md", &text, "a") },
+		func(f *files) error { return f.createItem("notes/A.md", &text, "a") },
+		func(f *files) error { return f.renameItem("b.md", "Notes/A.md", "a") },
+	} {
+		if err := a.vault.do(change); err == nil {
+			t.Error("it is accepted")
+		}
+	}
+	a.rename("b.md", "B.md") // the same note
+	a.expect(map[string]string{"Notes/": "", "Notes/a.md": "a", "B.md": "b"})
+}

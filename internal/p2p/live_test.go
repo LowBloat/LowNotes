@@ -24,6 +24,12 @@ type memoryVault struct {
 	writes int
 }
 
+func (m *memoryVault) written() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.writes
+}
+
 func (m *memoryVault) get(path string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -179,13 +185,20 @@ func TestVaultsBecomeEqual(t *testing.T) {
 
 	// Later edits are live, and one of them does not move the other files again.
 	eventually(t, "both synchronized", func() bool { return a.synced(b) && b.synced(a) })
-	before := b.notes.writes
+	// Both devices dial at the start: the files of the second exchange may still
+	// be on their way when the first one is over.
+	before := b.notes.written()
+	for calm := time.Now(); time.Since(calm) < 150*time.Millisecond; time.Sleep(5 * time.Millisecond) {
+		if now := b.notes.written(); now != before {
+			before, calm = now, time.Now()
+		}
+	}
 	a.edit("same.md", "3")
 	eventually(t, "A to B", func() bool { return b.notes.get("same.md") == "3" })
 	b.edit("same.md", "4")
 	eventually(t, "B to A", func() bool { return a.notes.get("same.md") == "4" })
-	if b.notes.writes > before+5 {
-		t.Fatalf("%d files for one edit", b.notes.writes-before)
+	if written := b.notes.written() - before; written > 5 {
+		t.Fatalf("%d files for one edit", written)
 	}
 	a.BroadcastPresence("same.md", []byte{1, 0, 255})
 	event := b.await(t, "RemoteAwareness")

@@ -31,7 +31,12 @@ func TestOnlyThisUserMayOpenThePipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := security.String(), "D:P(A;;FA;;;"+user+")"; got != want {
+	// Windows writes some users, such as the first administrator, with two letters.
+	allowed, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := security.String(), allowed.String(); got != want {
 		t.Errorf("%s instead of %s", got, want)
 	}
 }
