@@ -225,7 +225,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 @media (max-width: 980px) { .palette-editor-body { grid-template-columns: 1fr; } }
 @media (max-width: 850px) { .settings-layout { grid-template-columns: 1fr; gap: 17px; }.settings-nav { flex-direction: row; overflow-x: auto; }.settings-nav button { width: auto; white-space: nowrap; }.settings-shell { padding: 28px 20px 50px; } }
 @media (max-width: 620px) { .settings-topbar { padding: 0 17px; }.settings-section { padding: 20px; }.setting-row { align-items: start; flex-direction: column; gap: 12px; }.setting-row select { width: 100%; }.setting-toggle { flex-direction: row; align-items: center; }.provider-workspace { grid-template-columns: 1fr; }.provider-list { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }.provider-list button { width: auto; white-space: nowrap; }.settings-section-title { flex-direction: column; }.settings-heading { align-items: start; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition-duration: .01ms !important; } }
+/* No transition at all: the default property is "all", so even a short one delays every
+   change, and Mermaid measured its blocks before they were in place. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }
 
 /* Custom scrollbar */
 ::-webkit-scrollbar {
