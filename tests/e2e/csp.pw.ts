@@ -26,7 +26,7 @@ test('the app runs under the production CSP without violations', async ({ page }
     const violations = await page.evaluate(() => (window as any).__cspViolations as string[]);
     expect(violations).toEqual([]);
 
-    // The policy, from svelte.config.js, is in force.
+    // The policy, from vite.config.js, is in force.
     const blocked = await page.evaluate(async () => {
       const script = document.createElement('script');
       script.textContent = 'window.__injected = true';

@@ -14,7 +14,6 @@ on:
       - "packaging/**"
       - "package.json"
       - "bun.lock"
-      - "svelte.config.js"
       - "vite.config.js"
       - ".github/actions/**"
       - ".github/workflows/bundle.yml"

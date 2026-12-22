@@ -23,7 +23,7 @@ Go backend implements the spec's "core slice".
 - `internal/backend/`: commands (`commands.go`), settings with the Rust field names (`settings.go`),
   vault listing (`vault.go`), Yjs documents and state files (`crdt.go`), atomic writes and path safety
   (`storage.go`), wikilinks (`links.go`), and the files listed under phase 3.
-- `src/lib/native/`: the `@tauri-apps/*` modules the interface imports, mapped in `svelte.config.js`
+- `src/lib/native/`: the `@tauri-apps/*` modules the interface imports, mapped in `vite.config.js`
   `kit.alias` (that sets the Vite alias and the TypeScript paths). Calls go through
   `Call.ByName('main.Bridge.Invoke', cmd, args)`; errors reject with the plain message string.
   `data-tauri-drag-region` becomes `--wails-draggable: drag` (children `no-drag`).
@@ -176,7 +176,7 @@ Known limits:
 ## Phase 4: hardening (2026-12-21)
 
 - **Settings.** A damaged `settings.json` is recovered from its backup, keeping the vault identity.
-- **Content policy.** SvelteKit writes it into the page (`svelte.config.js`, hash mode). In the real
+- **Content policy.** SvelteKit writes it into the page (`vite.config.js`, hash mode). In the real
   Windows window the app works without violations, and inline scripts, `on...` handlers, `new Function`
   and outside requests are blocked. `tests/e2e/csp.pw.ts` checks the built page.
 - **Links on rename.** `references.go` finds `[[wikilinks]]` and Markdown links with a CommonMark parser
