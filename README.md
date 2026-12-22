@@ -44,7 +44,7 @@ LowNotes is an **open-source, local-first Markdown note-taking app** for Windows
 
 | Day to day | When you need more |
 | --- | --- |
-| Side-by-side Markdown editor and preview, with Mermaid diagrams | Real-time editing with CodeMirror, Yjs and Yrs |
+| Side-by-side Markdown editor and preview, with Mermaid diagrams | Real-time editing with CodeMirror and Yjs |
 | Folders, links between notes and a connection map | Encrypted P2P sync with Iroh |
 | LowNotes, LowBloat, Megumin and Rimuru Tempest themes, plus custom palettes | Assistant with vault search, web search and Word/PDF export |
 | `.md` notes that open in other editors | Conflict copies to review divergent offline edits |
@@ -99,7 +99,7 @@ LowNotes checks for a new version every minute and when its window comes back, d
 - **Ctrl + F** (**Cmd + F** on macOS) opens a floating finder in the upper-right corner of the note area. Editor mode searches Markdown, Preview mode searches rendered text, and Split mode searches both panes and scrolls them together when navigating results. Use Enter / Shift + Enter, F3 / Shift + F3 or Ctrl + G / Ctrl + Shift + G to move between matches; Esc closes the finder. Case, whole-word and regular-expression options are available, with Markdown replacement in Editor and Split modes.
 - Paste an image anywhere in the text editor to save it and insert a Markdown reference. Choose **Local (default)**, Catbox or Imgur under **Settings → General → Pasted images**. The choice is saved per device; each paste keeps its provider during processing and retries. Progress and retry appear above the editor.
   - **Local:** works offline without accounts or application keys. Images are stored in a single hidden SQLite file, `.lownotes/images.sqlite3`, inside the vault. Static images are optimized with lossless WebP when smaller; GIF frames, timing, transparency and loop counts are preserved. Already smaller originals and animated PNG/WebP remain intact. Repeated content is deduplicated. Limits: 50 MB input (20 MB GIF), 32 megapixels, 16 MB stored per image. Markdown uses stable `lownotes-image:<content-hash>.<extension>` references, so moving or renaming notes does not break images. Preview and Word/PDF export resolve them locally. Copy the entire vault, including `.lownotes`, for a complete backup; these references require LowNotes to read the database.
-  - **P2P images:** only missing immutable blobs are transferred and verified by content hash, rather than copying or syncing SQLite database files. Images created offline on different devices merge without overwriting one another. Both devices need this image-capable version; ordinary note sync remains compatible with older versions. Removing a note or undoing a paste retains its image blob so another note, undo or an offline peer can still reference it.
+  - **P2P images:** only missing immutable blobs are transferred and verified by content hash, rather than copying or syncing SQLite database files. Images created offline on different devices merge without overwriting one another. Removing a note or undoing a paste retains its image blob so another note, undo or an offline peer can still reference it.
   - [Catbox](https://catbox.moe/): PNG, JPEG, GIF, WebP or BMP; 200 MB per image, 20 MB for GIFs. No account or key required. Its [FAQ](https://catbox.moe/faq.php) states that anonymous files expire after two years without access. LowNotes uses anonymous uploads.
   - [Imgur](https://apidocs.imgur.com/): PNG, JPEG or GIF; LowNotes uses a conservative 10 MB limit based on Imgur’s [legacy image API documentation](https://api.imgur.com/endpoints/image). Anonymous uploads use a public Client ID, never a Client Secret. Leave the optional Client ID empty to use LowNotes’ shared quota (approximately 1,250 uploads/day across users), or provide your own application ID. Imgur may compress or convert images. Anonymous deletion hashes are stored locally in `imgur-uploads.jsonl` beside the app settings, outside the synced vault.
 - Interface zoom with **Ctrl + +**, **Ctrl + -** or **Ctrl + mouse wheel**; **Ctrl + 0** resets to 100%. The chosen level is saved on the device.
@@ -129,7 +129,7 @@ Under **Settings → Web search**, Firecrawl, Keenable, Exa, DuckDuckGo and a pu
 ```mermaid
 flowchart LR
     subgraph App["LowNotes on each computer"]
-        UI["Svelte 5<br/>CodeMirror + Yjs"] <-->|"updates via IPC"| Core["Tauri v2 + Rust<br/>Yrs"]
+        UI["Svelte 5<br/>CodeMirror + Yjs"] <-->|"updates via IPC"| Core["Go + Wails 3<br/>ygo (Yjs)"]
         Core <--> Vault["Vault<br/>.md + .lownotes/"]
         Core <--> Net["Iroh<br/>encrypted QUIC"]
         UI --> Chat["Assistant"]
@@ -143,10 +143,10 @@ flowchart LR
 | Layer | Responsibility | Code |
 | --- | --- | --- |
 | Interface | Editor, preview, sidebar, settings and assistant | `src/lib/components/`, `src/routes/` |
-| Desktop bridge | Commands between the interface and the local process | `src/lib/api.ts`, `src-tauri/src/commands.rs` |
-| Local data | Vault reading, links and preferences | `src-tauri/src/vault.rs`, `links.rs`, `config.rs` |
-| Collaboration | CRDT history, P2P messages and reconciliation | `src-tauri/src/crdt.rs`, `network.rs` |
-| Assistant | Skills, snippet selection, web search and history | `src-tauri/src/assistant.rs`, `rag.rs`, `web_search.rs`, `chat_history.rs` |
+| Desktop bridge | Commands between the interface and the local process | `src/lib/api.ts`, `main.go`, `internal/backend/commands.go` |
+| Local data | Vault reading, links and preferences | `internal/backend/files.go`, `links.go`, `settings.go` |
+| Collaboration | CRDT history, P2P messages and reconciliation | `internal/backend/crdt.go`, `internal/p2p/` |
+| Assistant | Skills, snippet selection, web search and history | `internal/backend/assistant.go`, `notesearch.go`, `websearch.go`, `chathistory.go` |
 
 ### Data and sync decisions
 
@@ -158,7 +158,7 @@ flowchart LR
 
 **Removed data stays recoverable locally.** Structural transactions stage every affected source before placing destinations, preserving collaborative history and files inside moved folders. A restart completes pending transactions; divergent external files remain available for review. Removed files and their original collaborative states are retained in `.lownotes/trash/`, and undoing a deletion records an explicit restore. A durable `.lownotes/pending-catalog.json` queues structural application before the catalog is published, so recovery also covers interruption before filesystem staging begins. Files recreated externally during an interrupted move are preserved as review copies and complete local archives in `.lownotes/recovered-files/`. Restoration uses another filename when the original already belongs to a replacement note. These archives and `.lownotes/catalog-paths.json` describe local storage and are not exchanged as ordinary files. The catalog, active notes, link operations and immutable image blobs carry synchronization between devices.
 
-**Map changes merge between devices.** Distinct manual or assistant links created offline survive reconciliation regardless of file timestamps. Removing a relation records the additions already seen, so receiving a stale list cannot bring them back. A genuinely concurrent new addition remains available; a later intentional re-add uses a fresh identity. The operation history retains the origin of every addition. Current peers also bind each addition to the stable identities of both endpoint notes: the visible map follows folder/note moves without changing the original addition payload. A deleted endpoint hides its relation; explicitly restoring that identity reveals it again. A replacement note at the old filename can receive a new, separate relation. Both devices need this operation-capable version for full map reconciliation; older versions can exchange ordinary notes, images when supported, and legacy link lists, but cannot express durable link removals or intentional re-adds after those removals.
+**Map changes merge between devices.** Distinct manual or assistant links created offline survive reconciliation regardless of file timestamps. Removing a relation records the additions already seen, so receiving a stale list cannot bring them back. A genuinely concurrent new addition remains available; a later intentional re-add uses a fresh identity. The operation history retains the origin of every addition. Current peers also bind each addition to the stable identities of both endpoint notes: the visible map follows folder/note moves without changing the original addition payload. A deleted endpoint hides its relation; explicitly restoring that identity reveals it again. A replacement note at the old filename can receive a new, separate relation.
 
 **Live and offline edits follow different paths.** With two connected apps, editor changes are sent as CRDT updates and appear on the other device. With paired peers, a full reconciliation happens when the app opens; another periodic round recovers lost messages or disconnected periods.
 
@@ -170,7 +170,7 @@ flowchart LR
 
 **Interrupted saves can be recovered.** Local writes use atomic replacement and validated backups. A durable pending edit coordinates Markdown and its CRDT state; the next open or sync completes an interrupted save and reports the recovery. If an external editor changed the text after the interruption, its version is preserved as a conflict copy for review. Backups, pending saves and corrupt recovery copies stay outside the P2P manifest.
 
-**Unlinking also edits collaborative text.** Removing a map relation unwraps matching Markdown links and wikilinks while retaining their labels. A local `.lownotes/pending-links.json` coordinates the immutable map operations and those text edits by note identity. Recovery resumes from the current Markdown, preserves external edits and reports a damaged intent instead of resetting it silently. Text and CRDT are committed together, and the open editor receives the updated state. Legacy Markdown packets use the same coordinated save; synchronization imports external Markdown changes into the collaborative state before comparing manifests.
+**Unlinking also edits collaborative text.** Removing a map relation unwraps matching Markdown links and wikilinks while retaining their labels. A local `.lownotes/pending-links.json` coordinates the immutable map operations and those text edits by note identity. Recovery resumes from the current Markdown, preserves external edits and reports a damaged intent instead of resetting it silently. Text and CRDT are committed together, and the open editor receives the updated state. Synchronization imports external Markdown changes into the collaborative state before comparing manifests.
 
 **Creation is recoverable too.** Notes, folders and assistant drafts record a durable creation intent in `.lownotes/pending-create/` before publishing their catalog identity or content. New notes receive an independent collaborative seed, including empty notes. Recovery follows subsequent moves and observed deletions; deleted creations stay restorable in the ordinary local trash. If an external file occupies the filename during recovery, both contents are retained with independent identities. Native document saves and incoming synchronized content share the structural coordinator, so a save cannot recreate an old filename during a move.
 
@@ -182,7 +182,7 @@ flowchart LR
 
 ## P2P pairing
 
-Use the same up-to-date version on both computers to get the complete sync behavior. The current sync protocol is `lownotes/sync/5`, with `/4` fallback for map operations, `/3` for notes/images and `/2` for ordinary notes. Only `/5` peers exchange structural identities and durable deletions; older clients can retain obsolete paths until updated. LowNotes preserves ambiguous legacy changes for review instead of using them to overwrite a new note at a reused filename. Pairing codes remain `LOWNOTES2_...`; their prefix does not identify the negotiated sync protocol.
+Use the same up-to-date version on both computers to get the complete sync behavior. LowNotes 6 syncs with version 0.3.4 and later, over `lownotes/sync/5`; update older devices first. Pairing codes remain `LOWNOTES2_...`; their prefix does not identify the negotiated sync protocol.
 
 1. Open LowNotes on both computers and select a vault on each.
 2. On the first one, open **Manage Connections → Share Code** and copy the `LOWNOTES2_...` code.
@@ -195,24 +195,30 @@ After that, edits to open notes can arrive in real time. Changes made while a de
 
 ### Requirements
 
-- [Rust](https://rustup.rs/) with the stable toolchain
-- [Bun](https://bun.sh/)
-- System dependencies required by Tauri on your platform; on Linux, see the libraries installed in [`.github/workflows/release.yml`](.github/workflows/release.yml)
+Install [Bun](https://bun.sh/), [Go](https://go.dev/dl/) (the version in `go.mod` or newer) and the Wails command, in the version of `go.mod`:
+
+```bash
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+```
+
+Windows needs nothing else. Linux needs GTK 3 and WebKitGTK 4.1 to open the window (`libgtk-3-0` and `libwebkit2gtk-4.1-0` on Debian and Ubuntu). No C compiler is necessary.
 
 ```bash
 git clone https://github.com/LowBloat/LowNotes.git
 cd LowNotes
 bun install --frozen-lockfile
-bun run tauri dev
+wails3 task dev
 ```
 
-To build the app:
+To build the app on Windows (`bin/LowNotes.exe`):
 
 ```bash
-bun run tauri build
+wails3 task build
 ```
 
-The app, installer, tray and favicon icons come from `assets/brand/lownotes.svg`, the LowNotes mark from the LowBloat brand set. Tauri development and production builds regenerate the platform icons automatically. After replacing the logo, run `bun run icons` and commit the updated files in `src-tauri/icons/`, `static/favicon.svg` and `assets/brand/lownotes_logo.png`. Cargo also watches the icon directory so incremental Windows builds refresh the embedded executable icon.
+`python packaging/package.py linux`, `appimage` or `macos` makes the packages of the other systems. See [CONTRIBUTING.md](CONTRIBUTING.md) for development on Linux and macOS.
+
+The app, installer, tray and favicon icons come from `assets/brand/lownotes.svg`, the LowNotes mark from the LowBloat brand set. After replacing the logo, run `bun scripts/generate-icons.mjs` and commit the updated files.
 
 To verify changes:
 
@@ -221,15 +227,15 @@ bun run check
 bun run check:e2e
 bun test
 python -m unittest discover -s .github/scripts -p "test_*.py"
-cargo test --locked --lib --manifest-path src-tauri/Cargo.toml
 bun run build
+go test . ./internal/... ./cmd/...
 bunx playwright install chromium
 bun run test:e2e
 ```
 
-The frontend uses **Svelte 5, TypeScript, Tailwind CSS v4, CodeMirror 6 and Yjs**. The backend uses **Tauri v2, Rust, Yrs and Iroh**. The Markdown renderer is based on `markdown-it` with extensions and Mermaid. Multi-platform publishing is done by the [release workflow](.github/workflows/release.yml), which generates installers, signatures and the updater's `latest.json`.
+The frontend uses **Svelte 5, TypeScript, Tailwind CSS v4, CodeMirror 6 and Yjs**. The backend uses **Go, Wails 3, ygo (Yjs) and Iroh**. The Markdown renderer is based on `markdown-it` with extensions and Mermaid. Multi-platform publishing is done by the [release workflow](.github/workflows/release.yml), which generates installers, signatures and the updater's `latest.json`.
 
-The [verification workflow](.github/workflows/ci.yml) runs on pushes and pull requests across Windows, Linux and macOS. Browser tests exercise the real frontend with an isolated native IPC adapter; Rust tests cover persistence, crash recovery, credentials and synchronization. Native credential-store tests use a synthetic entry that is deleted afterward; Linux CI creates an isolated Secret Service session.
+The [verification workflow](.github/workflows/ci.yml) runs on pushes and pull requests across Windows, Linux and macOS. Browser tests exercise the real frontend with an isolated native IPC adapter; Go tests cover persistence, crash recovery, credentials and synchronization. Linux CI creates an isolated Secret Service session.
 
 ## Contribute and support the project
 

@@ -1,4 +1,5 @@
-// LowNotes v6 experiment: Go + Wails v3 backend for the Svelte interface.
+// LowNotes: the window, the tray and the bridge between the Svelte interface and
+// internal/backend.
 package main
 
 import (

@@ -2,7 +2,7 @@
 
 LowNotes devices synchronize a vault directly over [Iroh](https://www.iroh.computer/) QUIC connections. Every connection is end-to-end encrypted and authenticated by the endpoint's Ed25519 key. Iroh may use relay servers to establish or forward a connection; relays see encrypted traffic only.
 
-Source: `src-tauri/src/network.rs`, with structural logic in `catalog_sync.rs`.
+Source: `internal/p2p/`, with structural logic in `internal/backend/catalog.go` and `structure.go`.
 
 ## Identity and pairing
 
@@ -23,12 +23,12 @@ Each message is a 4-byte big-endian length followed by a JSON-encoded `Packet`. 
 
 | ALPN | Adds | Notes |
 | --- | --- | --- |
-| `lownotes/sync/5` | Structural catalog (stable identities, durable deletes and moves), identified content and CRDT updates | Current |
-| `lownotes/sync/4` | Map link operations as JSON | Fallback |
-| `lownotes/sync/3` | Immutable image blobs | Fallback |
-| `lownotes/sync/2` | Notes; pairing; awareness | Legacy and pairing |
+| `lownotes/sync/5` | Structural catalog (stable identities, durable deletes and moves), identified content and CRDT updates | The only one LowNotes 6 syncs with; LowNotes has it since 0.3.4 |
+| `lownotes/sync/4` | Map link operations as JSON | Until 0.5 |
+| `lownotes/sync/3` | Immutable image blobs | Until 0.5 |
+| `lownotes/sync/2` | Notes; pairing; awareness | LowNotes 6 only pairs with it |
 
-The dialer tries `/5`, then `/4`, `/3` and `/2`. Older peers keep exchanging what they understand; structural operations converge only between `/5` peers.
+LowNotes 6 needs `/5` on both devices, which LowNotes 0.3.4 and later have. Versions 0.3.4 to 0.5 also fall back to `/4`, `/3` and `/2` between themselves and older ones.
 
 ## Full reconciliation
 
@@ -38,19 +38,17 @@ Runs when the app starts, after pairing, on **Sync now** and periodically: every
 sequenceDiagram
     participant D as Dialer
     participant S as Server
-    Note over D,S: /5 only
     D->>S: Catalog (local structural history)
     S->>D: Catalog (merged)
     D->>S: Catalog (after applying, e.g. review copies)
     S->>D: Catalog (final)
-    Note over D,S: all versions
     D->>S: Manifest (path → hash, mtime, size)
     loop for each path the server has newer or the dialer lacks
-        S->>D: Put / IdentifiedPut / ImagePut / JsonPut
+        S->>D: IdentifiedPut / ImagePut / JsonPut
     end
     loop for each path the dialer has newer or the server lacks
         S->>D: Request { path }
-        D->>S: Put / IdentifiedPut / ImagePut / JsonPut
+        D->>S: IdentifiedPut / ImagePut / JsonPut
     end
     S->>D: Done
 ```
@@ -61,7 +59,7 @@ sequenceDiagram
 
 ## Live collaboration
 
-- Editor changes are applied as Yrs updates and broadcast to connected peers as `IdentifiedCrdt { entry_id, note_path, update_base64 }` (or `CrdtUpdate` for older peers).
+- Editor changes are applied as Yjs updates and broadcast to connected peers as `IdentifiedCrdt { entry_id, note_path, update_base64 }`.
 - Cursor and selection presence uses `Awareness { note_path, update }`.
 - Live packets reuse one connection per peer and open a new stream per message; the receiver keeps reading streams until the connection is idle for 60 seconds. Older peers close after one packet and the sender reconnects.
 - Queued live updates are coalesced: only the newest state and presence per note are sent.
@@ -72,15 +70,15 @@ sequenceDiagram
 | Packet | Direction | Purpose |
 | --- | --- | --- |
 | `PairRequest`, `PairDecision` | Pairing | See above |
-| `Catalog` | Reconciliation | Structural history (`/5`) |
+| `Catalog` | Reconciliation | Structural history |
 | `Manifest` | Reconciliation | Files and their hashes |
 | `Request`, `Done` | Reconciliation | Ask for a path; end of exchange |
-| `Put`, `IdentifiedPut`, `ImagePut`, `JsonPut` | Reconciliation | File content by kind |
-| `IdentifiedCrdt`, `CrdtUpdate` | Live | Collaborative updates |
+| `IdentifiedPut`, `ImagePut`, `JsonPut` | Reconciliation | File content by kind |
+| `IdentifiedCrdt` | Live | Collaborative updates |
 | `Awareness` | Live | Presence |
-| `Delete` | Legacy | Path deletion from old clients |
+| `Put`, `CrdtUpdate`, `Delete` | Before `/5` | LowNotes 6 does not use them |
 
 ## Changing the protocol
 
 - Keep older ALPNs working, or document the minimum compatible version in the README and release notes.
-- Add negative tests (unauthorized peer, oversized or malformed packets) next to the existing endpoint tests in `network.rs`.
+- Add negative tests (unauthorized peer, oversized or malformed packets) next to the existing tests in `internal/p2p`.

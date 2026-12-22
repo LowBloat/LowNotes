@@ -6,13 +6,34 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-22
+
+LowNotes now runs on Go and Wails instead of Rust and Tauri. It takes the place of version 0.5 with the same notes, settings, vaults and paired devices, and syncs with devices that still have 0.5.
+
 ### Added
-- **AI brain.** **Settings → MCP server → Create AI brain** makes a folder in the vault where Claude and other AI apps keep what they should remember, as ordinary linked notes. See [docs/MCP.md](docs/MCP.md).
+- **AI brain.** **Settings → MCP server → Create AI brain** makes a folder in the vault where Claude and other AI apps keep what they should remember, as ordinary linked notes. See [how to set it up](https://github.com/LowBloat/LowNotes/blob/main/docs/MCP.md).
 - **AI apps ask before they get in.** When an app connects over MCP for the first time, LowNotes asks what it may do: only read, also write in the AI brain, or change all notes. Apps that were already connected have to ask too.
-- **AI apps can change notes**, with that permission: create, edit, append, move and delete to the trash. The history keeps the text from before each edit.
+- **AI apps can change notes**, with that permission: create, edit, append, move and delete to the trash. The history keeps the text from before each edit ([#105](https://github.com/LowBloat/LowNotes/issues/105)).
+- **Changes made by other programs show up by themselves**, in the sidebar and in the open note.
+
+### Changed
+- **New link map.** The notes of a folder stay together in an area with its name, names no longer cover each other, and a click shows the links of a note.
+- **New default theme** in the colors of the LowNotes logo. The LowBloat theme is still in **Settings**.
+- **macOS 13 or later is required.** On an older macOS, stay on version 0.5.4: LowNotes 6 does not open there. Your notes are not affected.
+- LowNotes 6 syncs with version 0.3.4 and later.
+
+### Removed
+- The Windows `.msi` installer. Use the setup `.exe`; installed copies update by themselves.
+- The zoom level and the places of notes moved in the old map are not carried over from 0.5.
 
 ### Fixed
 - **Links keep their accents.** A link such as `[[Decisões/Preço]]` was rewritten as `[[Decis%C3%B5es/Pre%C3%A7o]]`, even when nothing had moved.
+- **Notes no longer disappear** when a rename only changes upper and lower case, when another folder takes the path of their folder, or when their folder leaves a folder that was deleted on another device.
+- Restoring from the trash no longer hangs on folders that were moved into each other.
+- Mermaid diagrams are no longer cut off with reduced motion turned on, and a failed export says why.
+
+### Security
+- npm packages with high and critical advisories were updated. The Rust packages, and their advisories, are gone.
 
 ## [0.5.4] - 2026-11-27
 
@@ -122,7 +143,8 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 - Dependency updates: Tauri plugins, iroh 1.3, rusqlite 0.40, base64 0.23, html-escape 0.3 and GitHub Actions.
 - Community, security and design documentation ([#32](https://github.com/LowBloat/LowNotes/issues/32), [#33](https://github.com/LowBloat/LowNotes/issues/33)).
 
-[Unreleased]: https://github.com/LowBloat/LowNotes/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/LowBloat/LowNotes/compare/v6.0.0...HEAD
+[6.0.0]: https://github.com/LowBloat/LowNotes/compare/v0.5.4...v6.0.0
 [0.5.4]: https://github.com/LowBloat/LowNotes/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/LowBloat/LowNotes/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/LowBloat/LowNotes/compare/v0.5.1...v0.5.2

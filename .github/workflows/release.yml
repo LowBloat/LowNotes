@@ -187,9 +187,13 @@ jobs:
           # Create the release as a draft first so its generated notes exist
           # before latest.json is built from them; publish only at the end.
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # The section of this version in the changelog comes first.
+            awk -v head="## [$VERSION]" '/^## \[/ { on = index($0, head) == 1; next } on' CHANGELOG.md > notes.md
+            grep -q . notes.md
             gh release create "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
+              --notes-file notes.md \
               --generate-notes \
               --draft \
               --title "LowNotes $VERSION"

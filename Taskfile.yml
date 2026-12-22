@@ -1,4 +1,4 @@
-# LowNotes v6 experiment (Go + Wails v3). Run with `wails3 task <name>`.
+# LowNotes. Run with `wails3 task <name>`.
 version: '3'
 
 vars:

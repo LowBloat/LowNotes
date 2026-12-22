@@ -1,8 +1,8 @@
-# LowNotes v6 experiment: Go + Wails v3
+# LowNotes 6: from Rust and Tauri to Go and Wails
 
-Local experiment on branch `exp/v6-go-wails` (from `exp/v6-baseline`). Never pushed. Scope follows
-`../PORT-SPEC.md`: the Svelte interface is unchanged apart from a shim, `src-tauri/` is gone, and a
-Go backend implements the spec's "core slice".
+Notes taken during the move, in the order it happened: decisions, differences from v0.5 and what was verified. The
+first sections are of the experiment it began as, and some were overtaken by later ones. [ARCHITECTURE.md](../ARCHITECTURE.md)
+describes the result. The files named `gui-*.ts`, `refs.ts` and `../*.md` were tools and papers outside this repository.
 
 ## Versions
 
@@ -406,7 +406,6 @@ a computer, macOS and Linux at run time, including the content policy on their o
   is not blocked, `go mod verify` passes and its only dependencies are go-winio, wincred, go-keyring and x/sys, so a
   false positive is likely, not proven. While it lasts, `wails3 task release` fails here. Nothing was excluded from
   the scan. Before publishing: sign the programs and send the file to Microsoft for analysis.
-- README, CONTRIBUTING, AGENTS and `docs/` still describe the Rust code and its commands.
 - The link graph (`links.go`) uses a light scanner, not the parser of `references.go`, and Markdown
   `[x](note.md)` links are not graph edges.
 - Installer: NSIS is not installed system-wide; `packaging/wails/make-installer.ps1` uses `makensis` from
