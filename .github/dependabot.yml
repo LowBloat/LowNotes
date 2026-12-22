@@ -1,17 +1,13 @@
 version: 2
 updates:
-  - package-ecosystem: cargo
-    directory: /src-tauri
+  - package-ecosystem: gomod
+    directory: /
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
     groups:
-      tauri:
-        patterns: ["tauri", "tauri-*"]
-      iroh:
-        patterns: ["iroh", "iroh-*"]
-      rust-minor-and-patch:
+      go-minor-and-patch:
         update-types: [minor, patch]
 
   - package-ecosystem: npm
@@ -21,8 +17,6 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
-      tauri:
-        patterns: ["@tauri-apps/*"]
       svelte:
         patterns: ["svelte", "svelte-check", "@sveltejs/*"]
       markdown:

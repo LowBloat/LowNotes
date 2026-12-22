@@ -8,14 +8,14 @@ pkgdesc="Local-first Markdown notes with serverless P2P sync and real-time colla
 arch=('x86_64')
 url="https://github.com/LowBloat/LowNotes"
 license=('AGPL-3.0-only')
-depends=('webkit2gtk-4.1' 'gtk3' 'libappindicator-gtk3' 'dbus')
+depends=('webkit2gtk-4.1' 'gtk3' 'dbus')
 provides=('lownotes')
 conflicts=('lownotes')
 options=('!strip')
 source=(
     "lownotes-${pkgver}.tar.gz::https://github.com/LowBloat/LowNotes/releases/download/v${pkgver}/LowNotes-${pkgver}-linux-x64-portable.tar.gz"
-    "lownotes.desktop"
-    "lownotes.png::https://raw.githubusercontent.com/LowBloat/LowNotes/v${pkgver}/src-tauri/icons/128x128.png"
+    "lownotes.desktop::https://raw.githubusercontent.com/LowBloat/LowNotes/v${pkgver}/packaging/linux/LowNotes.desktop"
+    "lownotes.png::https://raw.githubusercontent.com/LowBloat/LowNotes/v${pkgver}/packaging/linux/icons/128.png"
 )
 sha256sums=('__SHA256_PORTABLE__' '__SHA256_DESKTOP__' '__SHA256_ICON__')
 

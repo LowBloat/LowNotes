@@ -48,6 +48,24 @@ tasks:
       - wails3 generate webview2bootstrapper -dir packaging/wails/nsis
       - powershell -NoProfile -ExecutionPolicy Bypass -File packaging/wails/make-installer.ps1 -Release -Binary {{.BIN_DIR}}/release/{{.APP_NAME}}.exe -Bridge {{.BIN_DIR}}/release/lownotes-mcp.exe
 
+  package:linux:
+    summary: .deb, .rpm, Arch package and portable archive in dist/, for users
+    deps: [frontend]
+    cmds:
+      - python packaging/package.py linux
+
+  package:appimage:
+    summary: AppImage in dist/, for users (only on Linux, with GTK 3 and WebKitGTK 4.1)
+    deps: [frontend]
+    cmds:
+      - python packaging/package.py appimage
+
+  package:macos:
+    summary: Application for the updater and .dmg in dist/, for users (Windows does not make the .dmg)
+    deps: [frontend]
+    cmds:
+      - python packaging/package.py macos
+
   build:dev:
     summary: Development Go build (assets come from the Vite dev server)
     cmds:

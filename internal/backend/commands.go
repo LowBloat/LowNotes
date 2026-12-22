@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 
 	"lownotes/internal/diagnostics"
+	"lownotes/internal/local"
 	"lownotes/internal/p2p"
 )
 
@@ -288,7 +289,9 @@ func showInFileManager(system, path string, isFile bool) *exec.Cmd {
 	case isFile:
 		path = filepath.Dir(path)
 	}
-	return exec.Command("xdg-open", path)
+	open := exec.Command("xdg-open", path)
+	open.Env = local.SystemEnvironment()
+	return open
 }
 
 func (a *App) emitCrdt(vaultID, path string, state []byte) {

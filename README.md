@@ -56,9 +56,9 @@ The [latest release](https://github.com/LowBloat/LowNotes/releases/latest) inclu
 
 | Platform | Available formats |
 | --- | --- |
-| Windows x64 | Setup `.exe`, `.msi`, portable `.zip` |
+| Windows x64 | Setup `.exe`, portable `.zip` |
 | Linux x64 | `.AppImage`, `.deb`, `.rpm`, Arch `.pkg.tar.zst`, portable `.tar.gz` |
-| macOS (Apple Silicon and Intel) | Universal `.dmg` |
+| macOS 13 or later (Apple Silicon and Intel) | Universal `.dmg` |
 
 Release assets include `.sha256` checksums. Choose the package that matches your operating system; the release page always points to the current version.
 

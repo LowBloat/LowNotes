@@ -325,7 +325,7 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - **A build looks for updates only when it is made to be published**, or it would replace itself by a published v0.5:
   `-ldflags "-X lownotes/internal/local.Published=yes"`, as `wails3 task release` does.
   The .deb, .rpm and AppImage builds also need `-X lownotes/internal/updates.Package=deb` (or `rpm`, `appimage`).
-  No script or workflow makes these yet.
+  `packaging/package.py` does it.
 - Different from v0.5: a signature without a version, or with another one, is refused, so releases must be signed with
   `tauri signer sign --app-version`; .deb and .rpm are installed only through `pkexec`, and LowNotes never asks for
   the password itself; on macOS an application folder that the user cannot write is not updated, as there is no
@@ -360,7 +360,7 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Verified with `gui-passage.ts` in the spikes folder: the real v0.5.4 in Tauri's installer with another name, replaced
   as its updater does it, put back, and v6 installed by hand and removed (21 checks). `handover.ts` with
   `handover_test.go.txt` (a test added with `-overlay`): v0.5.4 is asked to open the folder. Not tried: the button of
-  v0.5's updater itself, as its address and key are fixed in the program; Linux and macOS, which have no packages of v6.
+  v0.5's updater itself, as its address and key are fixed in the program; Linux and macOS.
 
 ## Diagnostic log (2026-12-22)
 
@@ -406,8 +406,7 @@ a computer, macOS and Linux at run time, including the content policy on their o
   is not blocked, `go mod verify` passes and its only dependencies are go-winio, wincred, go-keyring and x/sys, so a
   false positive is likely, not proven. While it lasts, `wails3 task release` fails here. Nothing was excluded from
   the scan. Before publishing: sign the programs and send the file to Microsoft for analysis.
-- `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
-  are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.
+- README, CONTRIBUTING, AGENTS and `docs/` still describe the Rust code and its commands.
 - The link graph (`links.go`) uses a light scanner, not the parser of `references.go`, and Markdown
   `[x](note.md)` links are not graph edges.
 - Installer: NSIS is not installed system-wide; `packaging/wails/make-installer.ps1` uses `makensis` from
@@ -416,3 +415,27 @@ a computer, macOS and Linux at run time, including the content policy on their o
   per-user install, embeds the WebView2 bootstrapper). Without it the task fails with "makensis not found".
 - Interface not exercised by hand (no screenshots): drag region, window buttons, dialogs and the
   folder picker were wired but only the bench path and the command layer were verified.
+
+## Packages for Linux and macOS, and the release (2026-12-22)
+
+- `packaging/package.py linux|appimage|macos` (or `wails3 task package:linux` and so on) makes the downloads in `dist/` with the
+  names of v0.5, as published builds that take its place. `--test` makes a LowNotes apart: a portable archive or another
+  application. The .deb, .rpm, Arch package, portable archive and `.app.tar.gz` are also made on Windows, in 40 s.
+- **GTK 3 and WebKitGTK 4.1, not the GTK 4 that Wails prefers** (tags `purego gtk3`): v0.5 needs the same, and its updater runs
+  `dpkg -i` or `rpm -U`, which bring no new dependency. Wails says that it will remove GTK 3: look at this before updating it.
+- The .deb and .rpm are called `low-notes`, with the programs, icons and `LowNotes.desktop` where Tauri put them, so they replace
+  v0.5. The Arch package now comes from the same script, without Docker. The entry no longer claims `lownotes://`, which
+  nothing answered.
+- The AppImage takes the libraries of the Linux it is made on (Ubuntu 22.04, as before). It uses a part of Wails that is still an
+  experiment (`WAILS_EXP_USE_WAKE`), as the usual command does not know programs that load GTK by themselves. Its start script
+  changes the folder and the library path: `local.LaunchFolder` and `local.SystemEnvironment` keep that from the arguments
+  and from the browser.
+- macOS: universal, with an ad-hoc seal of the whole application, so that it should not be called damaged; not signed by Apple. **It
+  needs macOS 13**, as Go 1.27 does. The updater of v0.5 does not look at that: on an older macOS it would install an
+  application that does not open. A .dmg made on Windows has programs without permission to run, so it is not made there.
+- On Linux the application ID is one for each settings folder; the default of Wails would join two LowNotes with different settings.
+- `.github/`: the release, checks, packages and advisories for Go, **written here and never run**. The release checks the signatures
+  with the code of the updater before publishing (`release_test.go`). `bundle.yml` opens the .deb, the AppImage and the
+  macOS application and keeps a picture of the screen. There is no `.msi` anymore.
+- Verified on Windows, reading the packages with other code: names, dependencies, permissions, the hashes of the signatures of
+  both architectures. The AppImage was only made with empty libraries. **Nothing was installed or opened on Linux or macOS.**

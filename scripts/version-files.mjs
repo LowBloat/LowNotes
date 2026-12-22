@@ -7,15 +7,14 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (path) => readFileSync(root + path, 'utf8');
 const write = (path, text) => writeFileSync(root + path, text);
 
-const CARGO_PACKAGE = /(\[package\][^[]*?\nversion\s*=\s*")([^"]+)(")/;
-const CARGO_LOCK = /(\[\[package\]\]\r?\nname = "lownotes"\r?\nversion = ")([^"]+)(")/;
 const JSON_VERSION = /("version"\s*:\s*")([^"]+)(")/;
+// What Windows shows in the properties of the program.
+const INFO = 'packaging/wails/info.json';
+const info = (key) => ({ path: INFO, pattern: new RegExp(`("${key}"\\s*:\\s*")([^"]+)(")`) });
 
 export const VERSION_FILES = [
   { path: 'package.json', pattern: JSON_VERSION },
-  { path: 'src-tauri/tauri.conf.json', pattern: JSON_VERSION },
-  { path: 'src-tauri/Cargo.toml', pattern: CARGO_PACKAGE },
-  { path: 'src-tauri/Cargo.lock', pattern: CARGO_LOCK },
+  ...['file_version', 'product_version', 'FileVersion', 'ProductVersion'].map(info),
 ];
 
 export function readVersions() {

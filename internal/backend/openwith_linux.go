@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"lownotes/internal/local"
 )
 
 const menuSupported = true
@@ -45,4 +47,8 @@ func removeMenuEntries() error {
 }
 
 // refreshMenus is for desktops that only read a cache; the tool is optional.
-func refreshMenus(folder string) { _ = exec.Command("update-desktop-database", folder).Run() }
+func refreshMenus(folder string) {
+	refresh := exec.Command("update-desktop-database", folder)
+	refresh.Env = local.SystemEnvironment()
+	_ = refresh.Run()
+}

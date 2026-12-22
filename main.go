@@ -134,14 +134,21 @@ func (h *host) PickSave(name, label, extension string) (string, error) {
 		PromptForSingleSelection())
 }
 
-func (h *host) OpenURL(url string) error { return h.app.Browser.OpenURL(url) }
+func (h *host) OpenURL(url string) error {
+	if os.Getenv("APPDIR") != "" { // an AppImage
+		open := exec.Command("xdg-open", url)
+		open.Env = local.SystemEnvironment()
+		return open.Start()
+	}
+	return h.app.Browser.OpenURL(url)
+}
 
 func (h *host) Quit() { h.app.Quit() }
 
 func (h *host) Relaunch() {
 	if exe, err := backend.Launcher(); err == nil {
 		next := exec.Command(exe, os.Args[1:]...)
-		next.Env = append(os.Environ(), afterVariable+"="+strconv.Itoa(os.Getpid()))
+		next.Env = append(local.SystemEnvironment(), afterVariable+"="+strconv.Itoa(os.Getpid()))
 		_ = next.Start()
 	}
 	h.app.Quit()
@@ -247,6 +254,9 @@ func main() {
 		Logger:      wailsLog,
 		Windows:     application.WindowsOptions{WebviewUserDataPath: filepath.Join(local.DataDir(), "webview")},
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		// GTK gives a second launch with the same ID to the first one, whatever settings
+		// it has. The desktop finds the icon by the program name (LowNotes.desktop).
+		Linux: application.LinuxOptions{ApplicationID: instanceID(), ProgramName: "lownotes"},
 		OnShutdown: func() {
 			h.quitting.Store(true)
 			bridge.app.StopMcp()
@@ -254,10 +264,11 @@ func main() {
 			slog.Info("LowNotes ended")
 		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: instanceID(),
+			UniqueID:       instanceID(),
+			AdditionalData: map[string]string{"folder": local.LaunchFolder()},
 			OnSecondInstanceLaunch: func(launch application.SecondInstanceData) {
 				<-ready
-				bridge.app.Launched(launch.Args, launch.WorkingDir)
+				bridge.app.Launched(launch.Args, launch.AdditionalData["folder"])
 				h.show()
 			},
 		},
@@ -282,9 +293,7 @@ func main() {
 	// A page that fails to load must not leave an invisible app.
 	time.AfterFunc(5*time.Second, h.showOnce)
 
-	if folder, err := os.Getwd(); err == nil {
-		bridge.app.Launched(os.Args, folder)
-	}
+	bridge.app.Launched(os.Args, local.LaunchFolder())
 	close(ready)
 
 	go bridge.app.StartNetwork(p2p.BindIroh)

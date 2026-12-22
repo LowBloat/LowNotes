@@ -1,0 +1,30 @@
+name: Set up LowNotes
+description: Bun, Go, the Wails command and the built interface, which the Go program embeds.
+inputs:
+  linux-libraries:
+    description: Install what the window needs on Linux
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - name: Install GTK 3 and WebKitGTK 4.1
+      if: runner.os == 'Linux' && inputs.linux-libraries == 'true'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 librsvg2-common
+    # The version must be the one of go.mod.
+    - name: Install the Wails command
+      shell: bash
+      run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+      env:
+        CGO_ENABLED: "0"
+    - name: Build the interface
+      shell: bash
+      run: |
+        bun install --frozen-lockfile
+        bun run build

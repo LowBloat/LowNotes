@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"lownotes/internal/local"
 )
 
 func running() string {
@@ -35,7 +37,9 @@ func Detect() Policy {
 			channel       Channel
 			program, flag string
 		}{{Arch, "pacman", "-Qoq"}, {Deb, "dpkg-query", "-S"}, {Rpm, "rpm", "-qf"}} {
-			if exec.Command(manager.program, manager.flag, program).Run() == nil {
+			query := exec.Command(manager.program, manager.flag, program)
+			query.Env = local.SystemEnvironment()
+			if query.Run() == nil {
 				found.owner = manager.channel
 				break
 			}
