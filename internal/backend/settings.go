@@ -193,6 +193,8 @@ func loadSettings() AppSettings {
 		settings.Vaults = []VaultConfig{}
 	}
 	settings.ImageUpload.normalize()
+	settings.Ai.normalize()
+	settings.WebSearch.normalize()
 	if settings.ThemePalettes.ActivePaletteID == "" {
 		settings.ThemePalettes.ActivePaletteID = "lowbloat"
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -40,6 +41,9 @@ type App struct {
 	vaults   map[string]*openVault // by folder
 
 	exports exportTargets
+
+	web      *http.Client // for the assistant; nil is the default one
+	searches atomic.Uint32
 
 	netMu   sync.Mutex // serializes network restarts; taken before mu
 	bind    p2p.BindFunc
@@ -82,10 +86,6 @@ func cmd[T any](run func(a *App, args T) (any, error)) handler {
 }
 
 func value(v any) handler { return func(*App, json.RawMessage) (any, error) { return v, nil } }
-
-func reject(message string) handler {
-	return func(*App, json.RawMessage) (any, error) { return nil, cmdError(message) }
-}
 
 // Invoke runs one interface command by name.
 func (a *App) Invoke(name string, raw json.RawMessage) (any, error) {
@@ -285,7 +285,6 @@ func reply(w http.ResponseWriter, text string, err error) {
 var commands map[string]handler
 
 func init() {
-	notPorted := reject("not ported")
 	ok := value(nil)
 	commands = map[string]handler{
 		// Window and shell.
@@ -533,7 +532,11 @@ func init() {
 				content = "# " + *args.Title + "\n\n"
 			}
 			path := notePath(args.Path)
-			return path, f.createItem(path, &content, device)
+			err := f.createItem(path, &content, device)
+			if err == nil {
+				a.linkNewNote(path)
+			}
+			return path, err
 		}),
 		"duplicate_note": restructure(func(a *App, f *files, device string, args struct{ Path, NewPath string }) (any, error) {
 			content, err := readNoteFile(f.root, args.Path)
@@ -560,7 +563,7 @@ func init() {
 			return item, err
 		}),
 
-		// Links and chat history.
+		// Links.
 		"links_get": inVault(func(a *App, _ activeVault, f *files, _ struct{}) (any, error) { return f.graph() }),
 		"links_apply": restructure(func(a *App, f *files, _ string, args struct {
 			Operations []LinkOperation
@@ -568,28 +571,6 @@ func init() {
 		}) (any, error) {
 			return nil, f.applyLinks(args.Operations, args.Origin)
 		}),
-		"chat_history_get": cmd(func(a *App, args struct{ VaultID string }) (any, error) {
-			file, err := a.chatFile(args.VaultID)
-			if err != nil {
-				return nil, err
-			}
-			data, err := os.ReadFile(file)
-			if err != nil {
-				return json.RawMessage(`{"version":1,"activeConversationId":null,"conversations":[],"memory":""}`), nil
-			}
-			return json.RawMessage(data), nil
-		}),
-		"chat_history_save": cmd(func(a *App, args struct {
-			VaultID string
-			History json.RawMessage
-		}) (any, error) {
-			file, err := a.chatFile(args.VaultID)
-			if err != nil {
-				return nil, err
-			}
-			return nil, writeAtomic(file, args.History)
-		}),
-
 		"take_recovery_notices": cmd(func(a *App, _ struct{}) (any, error) { return takeNotices(), nil }),
 
 		// Preferences.
@@ -611,19 +592,6 @@ func init() {
 		}),
 		"mark_welcome_seen": cmd(func(a *App, _ struct{}) (any, error) {
 			return a.update(func(s *AppSettings) error { s.HasSeenWelcome = true; return nil })
-		}),
-		"save_ai_settings": setting(func(s *AppSettings, v AiSettings) {
-			for i := range v.Providers {
-				v.Providers[i].APIKey, v.Providers[i].HasAPIKey = "", false
-			}
-			s.Ai = v
-		}),
-		"save_web_search_settings": setting(func(s *AppSettings, v WebSearchSettings) {
-			for i := range v.Sources {
-				v.Sources[i].APIKey, v.Sources[i].HasAPIKey = "", false
-			}
-			v.OptInApplied = true
-			s.WebSearch = v
 		}),
 		"save_image_upload_settings": cmd(func(a *App, args struct{ Settings ImageUploadSettings }) (any, error) {
 			if err := args.Settings.check(); err != nil {
@@ -729,24 +697,8 @@ func init() {
 		"network_remove_peer": cmd(func(a *App, args struct{ EndpointID string }) (any, error) {
 			return a.removePeer(args.EndpointID)
 		}),
-		"search_vault_rag": value([]any{}),
-		"fetch_ai_models":  notPorted,
-		"ai_chat_query":    notPorted,
-		"ai_save_draft":    notPorted,
-		"ai_apply_edit":    notPorted,
-		"ai_suggest_links": notPorted,
 	}
-}
-
-func (a *App) chatFile(vaultID string) (string, error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	for _, v := range a.settings.Vaults {
-		if v.ID == vaultID {
-			return filepath.Join(v.Path, ".lownotes", "chat-history.json"), nil
-		}
-	}
-	return "", cmdError("errors.vaultNotFound")
+	maps.Copy(commands, assistantCommands)
 }
 
 func vaultName(path, name string) string {

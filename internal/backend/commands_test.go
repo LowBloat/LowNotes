@@ -170,9 +170,6 @@ func TestCoreSlice(t *testing.T) {
 	if e := callErr(app, "network_sync_now", nil); e != "errors.p2pNotStarted" {
 		t.Fatalf("p2p stub: %q", e)
 	}
-	if e := callErr(app, "ai_chat_query", nil); e != "not ported" {
-		t.Fatalf("ai stub: %q", e)
-	}
 
 	// A fresh process reads the same settings back.
 	again := roundTrip(t, call(t, New(host), "get_app_state", nil))

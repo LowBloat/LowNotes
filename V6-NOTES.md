@@ -249,6 +249,10 @@ a computer, macOS and Linux at run time, including the content policy on their o
   `TestACopyInARestoredFolderHasOneIdentity`). v0.5 derives the same identity (`seed_generated`), so a
   device with it can still send an empty one.
 
+- **Open:** with seed 2013 (about 3 of 4 runs; also before the fix above) one device keeps a
+  "C (conflict ...).md" in a restored folder that the others do not have. The same text is in a
+  "(deleted conflict ...)" copy on all of them, so no text is lost.
+
 ## Export to Word and PDF (2026-12-22)
 
 - The page still makes the document. `export.go` opens the save dialog, gives the page a token that works
@@ -265,9 +269,25 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Tests: `export_test.go`, `tests/e2e/export.pw.ts`, and `gui-export.ts` in the spikes folder, which answers the
   real save dialog of Windows. Not tried: the dialogs of macOS and Linux, and opening the .docx in Word.
 
+## Assistant (2026-12-22)
+
+- Port of `rag.rs`, `assistant.rs`, `web_search.rs` and `chat_history.rs`: `assistant.go` (messages, proposals,
+  related notes), `provider.go` (any OpenAI-compatible service), `notesearch.go`, `websearch.go`, `chathistory.go`.
+  The instructions in `skills/` are copies of v0.5's.
+- Drafts and edits are proposals. An edit is accepted only for text the model was given, in one place of a note
+  that still exists, and goes through the history of the note, so the open editor and the other devices get it.
+- Saving the AI or web search settings used to drop the API keys here. They are kept now, go to the credential
+  store, and never reach the page; a key is sent to another address only when the page names its provider.
+- Conversations are in `<config>/chat-history/<blake3 of the vault id>.json`, no longer in the vault. What an
+  earlier build left in `.lownotes/chat-history.json` is not read.
+- Different from v0.5: an answer without content is an error; a web search logs no address, which has the query;
+  only the proxy of the environment is used, not the one of the Windows settings.
+- Tests: `assistant_test.go` with a simulated provider and simulated search services, and `gui-ai.ts` in the spikes
+  folder in the real window. DuckDuckGo was tried for real. Not tried: a real model, and the other six services.
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): MCP, updater, AI/RAG/web search,
+- Out of scope per the spec (stubbed): MCP, updater,
   "Open with", tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
 - The updater is not ported: two e2e tests about it are marked `fixme`.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
