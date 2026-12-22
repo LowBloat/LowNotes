@@ -6,11 +6,10 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - "src-tauri/Cargo.toml"
-      - "src-tauri/Cargo.lock"
+      - "go.mod"
+      - "go.sum"
       - "package.json"
       - "bun.lock"
-      - "src-tauri/deny.toml"
       - ".github/workflows/security.yml"
 
 permissions:
@@ -21,17 +20,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
-    name: Rust advisories and bans
+  go:
+    name: Go advisories
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          tool: cargo-deny
-      - name: cargo deny
-        run: cargo deny --manifest-path src-tauri/Cargo.toml check advisories bans sources
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./internal/... ./cmd/...
 
   javascript:
     name: npm advisories

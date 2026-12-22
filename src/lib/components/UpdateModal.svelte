@@ -99,7 +99,7 @@
     percent = 0;
     errorMessage = '';
     let received = 0;
-    const total = installer.contentLength ?? 0;
+    let total = 0;
     try {
       if (update.downloaded) {
         // Already downloaded and verified in the background.
@@ -109,7 +109,9 @@
         return;
       }
       await installer.downloadAndInstall((event: DownloadEvent) => {
-        if (event.event === 'Progress') {
+        if (event.event === 'Started') {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === 'Progress') {
           received += event.data.chunkLength;
           if (total > 0) {
             percent = Math.min(99, Math.round((received / total) * 100));

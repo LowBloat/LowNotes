@@ -1,6 +1,6 @@
 # Roadmap
 
-Open proposals from the October 2026 backlog review, in English. The original Portuguese backlog and the P1 implementation log are archived in [history/](history/). Items B01–B05, B07 and B08 (durable deletes, moves with identity, atomic saves, trash and history, mergeable map links, PR checks, OS credential store) are delivered.
+Open proposals from the October 2026 backlog review, in English. The original Portuguese backlog and the P1 implementation log are archived in [history/](history/). Items B01–B05, B07, B08 and B12 (durable deletes, moves with identity, atomic saves, trash and history, mergeable map links, PR checks, OS credential store, changes by other programs) are delivered.
 
 Sizes: S small, M medium, L large. Where a GitHub issue covers part of an item, it is linked.
 
@@ -17,7 +17,6 @@ Sizes: S small, M medium, L large. Where a GitHub issue covers part of an item, 
 | B09 | Manual and scheduled backup and validated restore of the whole vault (Markdown, `.lownotes`, images, collaborative history), optionally including assistant conversations without credentials. | M |
 | B10 | Shared incremental local index for content search and assistant context; search note bodies with highlighted excerpts. Related: [#13](https://github.com/LowBloat/LowNotes/issues/13), [#18](https://github.com/LowBloat/LowNotes/issues/18). | M/L |
 | B11 | Better retrieval: a query set with expected results, accent-insensitive matching, Markdown-aware chunks, context limits per model, choosing and reviewing the excerpts sent. | M |
-| B12 | Watch the filesystem so edits from other editors update the sidebar, open note, index and map without overwriting local changes. | M |
 | B13 | Stream assistant responses and cancel them in the backend; never apply partial proposals. | M |
 | B14 | Review assistant link proposals (and the text changes they imply) before applying, with undo for the batch. | S/M |
 | B15 | Fluid map for large vaults: layout off the interface thread, fewer recomputations, filters by folder, origin and distance. | M/L |
@@ -43,7 +42,7 @@ Sizes: S small, M medium, L large. Where a GitHub issue covers part of an item, 
 ## Suggested order
 
 1. Backup and portable Markdown export (B09, B19).
-2. Content search, index and file watching (B10, B12).
+2. Content search and index (B10).
 3. Review of assistant changes and vault boundaries (B14, B22), then retrieval quality and streaming (B11, B13).
 4. Map, code highlighting, organization, tasks and image space (B15–B21).
 5. External storage and new platforms (B23–B25). Templates, brand automation and documentation (B26–B28) can land as small deliveries at any time.

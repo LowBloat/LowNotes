@@ -1,6 +1,6 @@
 {
   "name": "lownotes",
-  "version": "0.5.4",
+  "version": "6.0.0",
   "description": "Local-first Markdown note-taking app with encrypted P2P sync, real-time collaboration and optional AI for Windows, Linux and macOS.",
   "homepage": "https://lowbloat.app/en/produtos/lownotes/",
   "repository": {
@@ -11,13 +11,20 @@
     "url": "https://github.com/LowBloat/LowNotes/issues"
   },
   "keywords": [
-    "markdown", "note-taking", "local-first", "offline-first",
-    "personal-knowledge-management", "p2p", "collaborative-editing",
-    "tauri", "svelte", "rust", "ollama"
+    "markdown",
+    "note-taking",
+    "local-first",
+    "offline-first",
+    "personal-knowledge-management",
+    "p2p",
+    "collaborative-editing",
+    "wails",
+    "svelte",
+    "go",
+    "ollama"
   ],
   "type": "module",
   "scripts": {
-    "icons": "bun scripts/generate-icons.mjs",
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
@@ -27,7 +34,6 @@
     "test:e2e": "playwright test",
     "check:e2e": "tsc --project tsconfig.e2e.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "tauri": "tauri",
     "version:bump": "bun scripts/bump-version.mjs",
     "version:check": "bun scripts/check-version.mjs"
   },
@@ -40,11 +46,7 @@
     "@codemirror/lang-markdown": "^6.5.2",
     "@excalidraw/excalidraw": "^0.18.1",
     "@fontsource-variable/inter": "^5.3.0",
-    "@tauri-apps/api": "^2.12.0",
-    "@tauri-apps/plugin-dialog": "^2.8.0",
-    "@tauri-apps/plugin-opener": "^2.7.0",
-    "@tauri-apps/plugin-process": "^2.4.0",
-    "@tauri-apps/plugin-updater": "^2.14.1",
+    "@wailsio/runtime": "3.1.0",
     "codemirror": "^6.0.2",
     "docx": "^9.8.0",
     "jspdf": "^4.2.1",
@@ -69,11 +71,10 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
-    "@sveltejs/adapter-static": "^3.0.10",
-    "@sveltejs/kit": "^2.65.1",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.1.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tailwindcss/vite": "^4.3.3",
-    "@tauri-apps/cli": "^2",
     "@types/bun": "^1.4.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

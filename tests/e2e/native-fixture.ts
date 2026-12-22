@@ -1,13 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import type { VaultItem } from '../../src/lib/types';
+import type { LinkEdge, VaultItem } from '../../src/lib/types';
 
-const APP_VERSION: string = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+// From @wailsio/runtime: objects and the window methods the interface uses.
+const WINDOW = 6;
+const WINDOW_METHODS: Record<number, string> = { 2: 'close', 14: 'isMaximised', 17: 'minimise', 35: 'setZoom', 39: 'toggleMaximise' };
 
 /** Exercise the real frontend and IPC arguments against an isolated native adapter.
- * Native persistence/protocol behavior is covered by the Rust integration suite.
+ * Native persistence/protocol behavior is covered by the Go tests.
  */
 export async function openVault(page: Page, options: {
   source?: string; theme?: 'light' | 'dark'; palette?: string;
@@ -20,6 +21,9 @@ export async function openVault(page: Page, options: {
   history?: { versionContent?: string; comparison?: { path: string; content: string }; trashContent?: string; folderTrash?: boolean };
   /** An update offered by the native updater when the app starts. */
   update?: { version: string; body: string };
+  links?: LinkEdge[];
+  /** AI apps that connected before the window was there. */
+  mcpAsking?: Array<{ name: string; title: string; access: string }>;
   /** Whether the platform offers "Open with LowNotes". */
   contextMenu?: boolean;
 } = {}) {
@@ -34,6 +38,9 @@ export async function openVault(page: Page, options: {
   const reads: string[] = [];
   const historyActions: Array<{ command: string; args: Record<string, any> }> = [];
   let deleted = false;
+  let brain = false;
+  let asking = options.mcpAsking ?? [];
+  let links = options.links ?? [];
   const recovered: string[] = [];
   const forgotten: string[] = [];
   const calls: Array<{ command: string; args: Record<string, any> }> = [];
@@ -59,15 +66,18 @@ export async function openVault(page: Page, options: {
   const settings = {
     credential_error: options.credentialError ?? '',
     device_name: 'Test device', theme: options.theme ?? 'light',
-    theme_palettes: { active_palette_id: options.palette ?? 'lowbloat', custom_palettes: [] },
+    theme_palettes: { active_palette_id: options.palette ?? 'lownotes', custom_palettes: [] },
     view_mode: 'split', line_wrapping: true, language: 'en-US', update_check: options.update !== undefined, close_to_tray: true, context_menu: false,
     skipped_version: '', active_vault_id: vault.id as string | null, vaults: [vault, ...(options.extraVaults ?? [])] as Array<Record<string, any>>, has_seen_welcome: true,
     ai: { active_provider_id: 'ollama', providers: [{ id: 'ollama', name: 'Ollama', base_url: 'http://localhost:11434/v1', selected_model: 'fixture', api_key: '', is_custom: false }], auto_link_notes: false },
     web_search: { sources: [] }, image_upload: { provider: 'local', imgur_client_id: '', local_default_applied: true },
-    mcp: { enabled: false, vault_ids: [] as string[] },
+    mcp: { enabled: false, vault_ids: [] as string[], clients: [] as { name: string; title: string; access: string }[] },
   };
   page.on('pageerror', error => errors.push(error.message));
-  await page.exposeFunction('nativeInvokeMock', async (command: string, args: Record<string, any>) => {
+  const emit = (event: string, payload: Record<string, unknown> | unknown[]) => page.evaluate(({ event, payload }) => {
+    (window as typeof window & Record<string, any>)._wails.dispatchWailsEvent({ name: event, data: payload });
+  }, { event, payload });
+  const invoke = async (command: string, args: Record<string, any>): Promise<unknown> => {
     calls.push({ command, args });
     if (command.startsWith('history_')) historyActions.push({ command, args });
     switch (command) {
@@ -82,9 +92,17 @@ export async function openVault(page: Page, options: {
       case 'take_open_request': { const result = openRequest; openRequest = null; return result; }
       case 'context_menu_supported': return options.contextMenu ?? false;
       case 'save_context_menu': settings.context_menu = args.enabled; return null;
-      case 'mcp_status': return { running: settings.mcp.enabled, requests: settings.mcp.enabled ? 2 : 0,
+      case 'mcp_status': return { brain, asking, running: settings.mcp.enabled, requests: settings.mcp.enabled ? 2 : 0,
         bridge_path: String.raw`C:\Program Files\LowNotes\lownotes-mcp.exe`, bridge_path_temporary: false };
-      case 'save_mcp_settings': settings.mcp = { enabled: args.enabled, vault_ids: args.vaultIds }; return null;
+      case 'save_mcp_settings': settings.mcp = { ...settings.mcp, enabled: args.enabled, vault_ids: args.vaultIds }; return null;
+      case 'mcp_create_brain': brain = true; settings.mcp = { ...settings.mcp, enabled: true, vault_ids: [args.vaultId] }; return null;
+      case 'mcp_set_access': {
+        const clients = settings.mcp.clients.filter(client => client.name !== args.name);
+        if (args.access) clients.push({ name: args.name, title: args.title, access: args.access });
+        settings.mcp = { ...settings.mcp, clients, vault_ids: args.vaultId && !['', 'denied'].includes(args.access) ? [args.vaultId] : settings.mcp.vault_ids };
+        asking = asking.filter(client => client.name !== args.name);
+        await emit('mcp:asking', asking); return null;
+      }
       case 'duplicate_note': {
         const created = /\.(?:md|markdown)$/.test(args.newPath) ? args.newPath : `${args.newPath}.md`;
         const copy = new Y.Doc(); copy.getText('content').insert(0, (documents.get(args.path) ?? doc).getText('content').toString());
@@ -112,10 +130,7 @@ export async function openVault(page: Page, options: {
         if (args.expectedHash !== fingerprint()) throw 'history.noteChanged';
         const replacement = args.versionId ? options.history?.versionContent ?? '' : args.content;
         doc.transact(() => { text.delete(0, text.length); text.insert(0, replacement); });
-        await page.evaluate(({ update, path }) => {
-          const globals = window as typeof window & Record<string, any>;
-          for (const handler of globals.__listeners['p2p:crdt-update'] ?? []) globals.__callbacks[handler]({ payload: { type: 'RemoteCrdtUpdate', note_path: path, update, vault_id: 'fixture' } });
-        }, { update: Array.from(Y.encodeStateAsUpdate(doc)), path: notePath });
+        await emit('p2p:crdt-update', { type: 'RemoteCrdtUpdate', note_path: notePath, update: Array.from(Y.encodeStateAsUpdate(doc)), vault_id: 'fixture' });
         return notePath;
       }
       case 'history_trash_read': return options.history?.trashContent ?? '';
@@ -146,42 +161,45 @@ export async function openVault(page: Page, options: {
       case 'chat_history_get': return history;
       case 'chat_history_save': history = args.history; return null;
       case 'take_recovery_notices': { const result = notices; notices = []; return result; }
-      case 'links_get': return [];
+      case 'links_get': return links;
+      case 'links_apply':
+        for (const { source, target, action } of args.operations) {
+          links = links.filter((edge) => edge.source !== source || edge.target !== target);
+          if (action === 'add') links.push({ source, target, origin: args.origin ?? 'manual' });
+        }
+        return null;
       case 'retry_credentials': settings.credential_error = ''; return settings;
       case 'get_update_policy': return { channel: 'windows', can_install: true, updater_target: null };
-      case 'plugin:updater|check': return options.update
-        ? { rid: 1, currentVersion: APP_VERSION, version: options.update.version, date: null, body: options.update.body, rawJson: {} }
-        : null;
-      case 'plugin:app|version': return APP_VERSION;
-      case 'plugin:opener|open_url': openedUrls.push(args.url); return null;
+      case 'update_check': return options.update ? { id: 1, ...options.update } : null;
+      case 'bench_config': throw 'bench disabled';
+      case 'export_choose_destination': return 'export-token';
+      case 'open_url': openedUrls.push(args.url); return null;
       default: return null;
     }
+  };
+  // Every native call is one request of the Wails runtime: an object, one of
+  // its methods and the arguments. Object 0 is the bound Go service.
+  await page.route('**/wails/runtime', async (route) => {
+    const { object, method, args } = route.request().postDataJSON();
+    const answer = (value: unknown, status = 200) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value ?? null) });
+    if (object === WINDOW) {
+      calls.push({ command: `window:${WINDOW_METHODS[method] ?? method}`, args: args ?? {} });
+      return answer(method === 14 ? false : null);
+    }
+    if (object !== 0) return answer(null);
+    try {
+      const [command, commandArgs] = args.args;
+      await answer(await invoke(command, commandArgs));
+    } catch (error) {
+      await answer({ kind: 'RuntimeError', message: String(error) }, 422);
+    }
   });
-  await page.addInitScript(() => {
-    let id = 0;
-    const callbacks: Record<number, (event: unknown) => void> = {};
-    const listeners: Record<string, number[]> = {};
-    const globals = window as typeof window & Record<string, any>;
-    globals.__callbacks = callbacks;
-    globals.__listeners = listeners;
-    globals.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener(event: string, eventId: number) {
-      listeners[event] = (listeners[event] ?? []).filter(value => value !== eventId);
-    } };
-    globals.__TAURI_INTERNALS__ = {
-      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-      transformCallback(fn: (event: unknown) => void) { callbacks[++id] = fn; return id; },
-      unregisterCallback(callbackId: number) { delete callbacks[callbackId]; },
-      convertFileSrc(path: string, protocol = 'asset') { return `http://${protocol}.localhost/${encodeURIComponent(path)}`; },
-      async invoke(command: string, args: Record<string, any> = {}) {
-        if (command === 'plugin:event|listen') { (listeners[args.event] ??= []).push(args.handler); return ++id; }
-        return globals.nativeInvokeMock(command, args);
-      },
-    };
-  });
+  await page.route('**/wails/custom.js', (route) => route.fulfill({ status: 404 }));
   await page.goto('/');
   await expect(page.locator('.cm-content')).toBeVisible();
   return {
-    source, errors, openedUrls, saves, recovered, reads, historyActions, forgotten, calls,
+    source, errors, openedUrls, saves, recovered, reads, historyActions, forgotten, calls, items,
     deleteWhileEditing() { deleted = true; },
     content: () => text.toString(),
     async remoteAppend(content: string) {
@@ -190,27 +208,15 @@ export async function openVault(page: Page, options: {
     /** Change the note as another device would and deliver the result. */
     async remoteEdit(change: (text: Y.Text) => void) {
       change(text);
-      const update = Array.from(Y.encodeStateAsUpdate(doc));
-      await page.evaluate(update => {
-        const globals = window as typeof window & Record<string, any>;
-        for (const handler of globals.__listeners['p2p:crdt-update'] ?? []) {
-          globals.__callbacks[handler]({ event: 'p2p:crdt-update', id: handler,
-            payload: { type: 'RemoteCrdtUpdate', note_path: 'Lista.md', update } });
-        }
-      }, update);
+      await emit('p2p:crdt-update', { type: 'RemoteCrdtUpdate', note_path: 'Lista.md', update: Array.from(Y.encodeStateAsUpdate(doc)) });
     },
     /** Launch LowNotes again with a folder or note, as "Open with LowNotes" does. */
     async requestOpen(request: { vault_path: string; note_path: string | null; known_vault: boolean }) {
       openRequest = request;
-      await this.emit('app:open-request', {});
+      await emit('app:open-request', {});
     },
-    /** Deliver a native event to the page, as the Rust side would. */
-    async emit(event: string, payload: Record<string, unknown>) {
-      await page.evaluate(({ event, payload }) => {
-        const globals = window as typeof window & Record<string, any>;
-        for (const handler of globals.__listeners[event] ?? []) globals.__callbacks[handler]({ event, id: handler, payload });
-      }, { event, payload });
-    },
+    /** Deliver a native event to the page, as the Go side would. */
+    emit,
     destroy() { doc.destroy(); },
   };
 }

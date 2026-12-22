@@ -9,12 +9,12 @@ The repository variable `LINUX_RELEASE_RUNNER` chooses the runner:
 | unset | GitHub-hosted `ubuntu-22.04` |
 | `["self-hosted","lownotes-linux-release"]` | this container |
 
-Windows, macOS, the Arch package and every check keep running on GitHub-hosted runners.
+Windows, macOS and every check keep running on GitHub-hosted runners.
 
 ## Why a container on Ubuntu 22.04
 
 - The binaries link against the build machine's glibc. Ubuntu 22.04 keeps the same minimum glibc (2.35) as GitHub's runner, so a self-hosted build runs on the same distributions. The official `actions-runner` image moved to Ubuntu 24.04, so this image installs the runner on `ubuntu:22.04` itself.
-- The container is not privileged and has no access to the host's Docker socket. A job can use `sudo` inside the container, as the workflow does for `apt-get`, but cannot reach the host's other containers. The Arch package needs Docker and therefore runs in a separate GitHub-hosted job.
+- The container is not privileged and has no access to the host's Docker socket. A job can use `sudo` inside the container, as the workflow does for `apt-get`, but cannot reach the host's other containers.
 
 ## Security
 

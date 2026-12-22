@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=LowNotes
+Comment=Local-first Markdown notes with P2P sync
+Exec=lownotes
+Icon=lownotes
+Terminal=false
+Type=Application
+Categories=Office;Utility;TextEditor;
+StartupWMClass=lownotes

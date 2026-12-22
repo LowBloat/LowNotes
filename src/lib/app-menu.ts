@@ -22,11 +22,14 @@ export function accelerator(shortcut: string | undefined): string | undefined {
   return shortcut?.replace(/^Ctrl\+/, 'CmdOrCtrl+');
 }
 
+let lastRequest = 0;
+
 /** Replaces the macOS menu bar with `menus`, after an application menu with
  * About, Settings, Hide and Quit, and before the standard Window menu. Edit
  * entries marked `native` stay predefined items, so Command+C and friends keep
  * working in every text field. */
 export async function setNativeAppMenu(menus: AppMenu[], app: { name: string; about: MenuEntry; settings: MenuEntry; quit: string; window: string }): Promise<void> {
+  const request = ++lastRequest;
   const { Menu, Submenu, MenuItem, CheckMenuItem, PredefinedMenuItem } = await import('@tauri-apps/api/menu');
   const item = (entry: MenuEntry) => {
     if (isSeparator(entry)) return PredefinedMenuItem.new({ item: 'Separator' });
@@ -54,6 +57,8 @@ export async function setNativeAppMenu(menus: AppMenu[], app: { name: string; ab
       ]) }),
     ]),
   });
+  // While the module loads, a later call can finish before an earlier one.
+  if (request !== lastRequest) return;
   const previous = await menu.setAsAppMenu();
   await previous?.close();
 }

@@ -1,5 +1,7 @@
 import { defineConfig } from "vite";
+import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import process from "node:process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -52,9 +54,52 @@ function excalidrawAssets() {
   };
 }
 
+// There is no Node.js server in the app, so adapter-static with a fallback to
+// index.html puts the site in SPA mode.
+// See: https://svelte.dev/docs/kit/single-page-apps
+/** @type {import("@sveltejs/kit/vite").Config} */
+const svelteKitConfig = {
+  preprocess: vitePreprocess(),
+  adapter: adapter({ fallback: "index.html" }),
+  // In the page itself, with the hash of its inline script. Wails sets none.
+  csp: {
+    mode: "hash",
+    directives: {
+      "default-src": ["self"],
+      "script-src": ["self"],
+      "style-src": ["self", "unsafe-inline"],
+      "img-src": ["self", "data:", "blob:", "https:"],
+      "font-src": ["self", "data:"],
+      "connect-src": ["self"],
+      "media-src": ["self"],
+      "object-src": ["none"],
+      "frame-src": ["none"],
+      "base-uri": ["self"],
+      "form-action": ["none"],
+    },
+  },
+  // The same list is in tsconfig.json.
+  alias: {
+    // SvelteKit 3 no longer defines $lib itself.
+    $lib: "src/lib",
+    // The interface keeps its @tauri-apps imports; these modules implement them
+    // on the Wails runtime (Go backend).
+    "@tauri-apps/api/core": "src/lib/native/core.ts",
+    "@tauri-apps/api/event": "src/lib/native/event.ts",
+    "@tauri-apps/api/window": "src/lib/native/window.ts",
+    "@tauri-apps/api/webview": "src/lib/native/webview.ts",
+    "@tauri-apps/api/app": "src/lib/native/app.ts",
+    "@tauri-apps/api/menu": "src/lib/native/menu.ts",
+    "@tauri-apps/plugin-dialog": "src/lib/native/plugin-dialog.ts",
+    "@tauri-apps/plugin-opener": "src/lib/native/plugin-opener.ts",
+    "@tauri-apps/plugin-process": "src/lib/native/plugin-process.ts",
+    "@tauri-apps/plugin-updater": "src/lib/native/plugin-updater.ts",
+  },
+};
+
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [tailwindcss(), sveltekit(), excalidrawAssets(), excalidrawLocalFallback()],
+  plugins: [tailwindcss(), sveltekit(svelteKitConfig), excalidrawAssets(), excalidrawLocalFallback()],
   optimizeDeps: { rolldownOptions: { plugins: [excalidrawLocalFallback()] } },
   // Only the version is needed at runtime; importing package.json would ship
   // the whole dependency list in the bundle.

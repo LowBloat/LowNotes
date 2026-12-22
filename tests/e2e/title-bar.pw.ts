@@ -10,8 +10,8 @@ test('the window buttons drive the native window', async ({ page }) => {
     await bar.getByRole('button', { name: 'Minimize' }).click();
     await bar.getByRole('button', { name: 'Maximize' }).click();
     await bar.getByRole('button', { name: 'Close' }).click();
-    await expect.poll(() => fixture.calls.map(call => call.command).filter(command => /minimize|toggle_maximize|\|close/.test(command)))
-      .toEqual(['plugin:window|minimize', 'plugin:window|toggle_maximize', 'plugin:window|close']);
+    await expect.poll(() => fixture.calls.map(call => call.command).filter(command => /^window:(minimise|toggleMaximise|close)$/.test(command)))
+      .toEqual(['window:minimise', 'window:toggleMaximise', 'window:close']);
     expect(fixture.errors).toEqual([]);
   } finally { fixture.destroy(); }
 });
@@ -66,7 +66,10 @@ test('a new version stays on offer in the title bar after its dialog closes', as
     await expect(dialog).toBeHidden();
     await page.locator('header.titlebar').getByRole('button', { name: 'Restart to update' }).click();
     await expect(dialog.getByRole('button', { name: 'Restart now' })).toBeVisible();
-    expect(fixture.calls.filter(call => call.command === 'plugin:updater|check')[0]?.args).toMatchObject({ timeout: 30000 });
+    expect(fixture.calls.filter(call => call.command === 'update_check')[0]?.args).toMatchObject({ timeout: 30000 });
+    await dialog.getByRole('button', { name: 'Restart now' }).click();
+    await expect.poll(() => fixture.calls.map(call => call.command).filter(command => /^(update_(download|install)|app_relaunch)$/.test(command)))
+      .toEqual(['update_download', 'update_install', 'app_relaunch']);
     expect(fixture.errors).toEqual([]);
   } finally { fixture.destroy(); }
 });

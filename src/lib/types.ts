@@ -114,14 +114,29 @@ export interface AppSettings {
   mcp?: McpSettings;
 }
 
-/** Mirrors `McpSettings` in src-tauri/src/config.rs; the token never reaches the interface. */
+/** Mirrors `McpSettings` in internal/backend/settings.go; the token never reaches the interface. */
 export interface McpSettings {
   enabled: boolean;
   vault_ids: string[];
+  clients?: McpClient[];
 }
 
-/** Mirrors `McpStatus` in src-tauri/src/mcp.rs. */
+/** What an AI app may do: `brain` is reading, and changing the notes of the AI brain. */
+export type McpAccess = 'denied' | 'read' | 'brain' | 'all';
+
+/** An AI app, by the name it gives; `access` is empty while the user has not decided. */
+export interface McpClient {
+  name: string;
+  title: string;
+  access: McpAccess | '';
+}
+
+/** What `mcp_status` answers in internal/backend/mcp.go. */
 export interface McpStatus {
+  /** The open vault has an AI brain. */
+  brain: boolean;
+  /** AI apps that wait for the user to allow them. */
+  asking: McpClient[];
   running: boolean;
   requests: number;
   bridge_path: string | null;

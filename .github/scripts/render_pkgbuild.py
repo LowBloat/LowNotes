@@ -23,8 +23,8 @@ def render(version, assets, root):
     values = {
         "__VERSION__": version,
         "__SHA256_PORTABLE__": sha256(portable),
-        "__SHA256_DESKTOP__": sha256(root / "packaging/arch/lownotes.desktop"),
-        "__SHA256_ICON__": sha256(root / "src-tauri/icons/128x128.png"),
+        "__SHA256_DESKTOP__": sha256(root / "packaging/linux/LowNotes.desktop"),
+        "__SHA256_ICON__": sha256(root / "packaging/linux/icons/128.png"),
     }
     for placeholder, value in values.items():
         if placeholder not in template:

@@ -2,16 +2,37 @@ import type { TKey } from './i18n';
 import type { AppTheme, ThemeColors, ThemePalette } from './types';
 
 /**
- * Built-in palettes ship in code (mirrored by `BUILTIN_PALETTE_IDS` in
- * src-tauri/src/config.rs) so new defaults can be added in any release.
+ * Built-in palettes ship in code so new defaults can be added in any release.
  * Only user-created palettes are persisted in appdata settings.
  *
- * LowBloat's colors mirror the static `:root` / `:root[data-theme="dark"]`
+ * Every LowBloat app has the same design system in the colors of its own logo.
+ * LowNotes' colors mirror the static `:root` / `:root[data-theme="dark"]`
  * blocks in app.css, which act as the pre-JS fallback and as the exact
- * rendering path while LowBloat is active.
+ * rendering path while they are active.
  */
 
-export const DEFAULT_PALETTE_ID = 'lowbloat';
+export const DEFAULT_PALETTE_ID = 'lownotes';
+
+/** The yellow tile, the ink and the paper of static/favicon.svg; the other
+ * surfaces and texts are mixes of the three. */
+const LOWNOTES_PALETTE: ThemePalette = {
+  id: 'lownotes',
+  name: 'LowNotes',
+  light: {
+    bg_main: '#f1f3ee', bg_sidebar: '#e8e7db', bg_card: '#fcfcfb',
+    bg_hover: '#e7e3ce', bg_active: '#f1e0a6', border: '#d7d6c8',
+    text_main: '#171a17', text_muted: '#525551', text_dim: '#5f625e',
+    accent: '#f2c230', accent_light: '#6b5300', accent_contrast: '#171a17',
+    success: '#1f6e40', danger: '#b42318',
+  },
+  dark: {
+    bg_main: '#171a17', bg_sidebar: '#111411', bg_card: '#232623',
+    bg_hover: '#31322a', bg_active: '#433c1c', border: '#43453e',
+    text_main: '#fcfcfb', text_muted: '#b8bbb6', text_dim: '#a6a8a4',
+    accent: '#f2c230', accent_light: '#f7dc87', accent_contrast: '#171a17',
+    success: '#7ac394', danger: '#f28f84',
+  },
+};
 
 const LOWBLOAT_PALETTE: ThemePalette = {
   id: 'lowbloat',
@@ -70,7 +91,7 @@ const RIMURU_PALETTE: ThemePalette = {
   },
 };
 
-export const BUILTIN_PALETTES: ThemePalette[] = [LOWBLOAT_PALETTE, MEGUMIN_PALETTE, RIMURU_PALETTE];
+export const BUILTIN_PALETTES: ThemePalette[] = [LOWNOTES_PALETTE, LOWBLOAT_PALETTE, MEGUMIN_PALETTE, RIMURU_PALETTE];
 
 export type ThemeToken = keyof ThemeColors;
 
@@ -170,7 +191,7 @@ export function themeVarsStyle(colors: ThemeColors, mode: AppTheme): string {
 export function resolvePalette(id: string, customs: ThemePalette[]): ThemePalette {
   return BUILTIN_PALETTES.find((palette) => palette.id === id)
     ?? customs.find((palette) => palette.id === id)
-    ?? LOWBLOAT_PALETTE;
+    ?? LOWNOTES_PALETTE;
 }
 
 function clearThemeOverrides(): void {
@@ -191,7 +212,7 @@ function applyThemeColors(colors: ThemeColors, mode: AppTheme): void {
 }
 
 /**
- * Applies mode + palette to the document. LowBloat renders through the static
+ * Applies mode + palette to the document. The default one renders through the static
  * stylesheet (pixel-exact fallback); other palettes are applied as inline
  * custom properties that override it.
  */

@@ -1,30 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { openVault } from './native-fixture';
 
-/** Serve the built app with the CSP from tauri.conf.json, the way Tauri does:
- * inline scripts in index.html get their sha256 hash added to script-src
- * (style-src is excluded from that modification in the config). */
-const config = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
-const csp: Record<string, string> = config.app.security.csp;
-
-function policyFor(html: string): string {
-  const hashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)]
-    .map(([, body]) => `'sha256-${createHash('sha256').update(body).digest('base64')}'`);
-  return Object.entries(csp)
-    .map(([directive, value]) => directive === 'script-src' ? `${directive} ${value} ${hashes.join(' ')}` : `${directive} ${value}`)
-    .join('; ');
-}
-
 test('the app runs under the production CSP without violations', async ({ page }) => {
-  await page.route('**/*', async (route) => {
-    const request = route.request();
-    if (request.resourceType() !== 'document') return route.continue();
-    const response = await route.fetch();
-    const html = await response.text();
-    await route.fulfill({ response, body: html, headers: { ...response.headers(), 'content-security-policy': policyFor(html) } });
-  });
   await page.addInitScript(() => {
     (window as any).__cspViolations = [];
     document.addEventListener('securitypolicyviolation', (event) => {
@@ -48,6 +25,17 @@ test('the app runs under the production CSP without violations', async ({ page }
     await expect(page.locator('article')).toContainText('more text');
     const violations = await page.evaluate(() => (window as any).__cspViolations as string[]);
     expect(violations).toEqual([]);
+
+    // The policy, from vite.config.js, is in force.
+    const blocked = await page.evaluate(async () => {
+      const script = document.createElement('script');
+      script.textContent = 'window.__injected = true';
+      document.body.append(script);
+      const reached = await fetch('https://tracker.example/').then(() => true, () => false);
+      await new Promise((done) => setTimeout(done, 50));
+      return { ran: '__injected' in window, reached, violations: (window as any).__cspViolations as string[] };
+    });
+    expect(blocked).toEqual({ ran: false, reached: false, violations: expect.arrayContaining(['script-src-elem inline', 'connect-src https://tracker.example/']) });
     expect(vault.errors).toEqual([]);
   } finally { vault.destroy(); }
 });

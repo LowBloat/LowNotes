@@ -18,6 +18,7 @@
   import { createP2pSession } from '$lib/state/p2p-session.svelte';
   import { createPresenceTracker } from '$lib/state/presence.svelte';
   import { createUpdateChecker } from '$lib/state/updates.svelte';
+  import { createMcpAccess } from '$lib/state/mcp-access.svelte';
   import { createRecoveryNotices } from '$lib/state/recovery.svelte';
   import { locale, resolveLocale, t, trError, ts } from '$lib/i18n';
   import { configureRemoteImages } from '$lib/markdown';
@@ -32,12 +33,14 @@
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { exit } from '@tauri-apps/plugin-process';
   import { setTrayLanguage, windowPainted } from '$lib/api';
+  import { runBenchIfEnabled } from '$lib/bench';
   import { resolveNoteLink } from '$lib/note-links';
   import { DEFAULT_PALETTE_ID, applyTheme } from '$lib/themes';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import Editor from '$lib/components/Editor.svelte';
   import GraphView from '$lib/components/GraphView.svelte';
   import PairModal from '$lib/components/PairModal.svelte';
+  import McpAccessDialog from '$lib/components/McpAccessDialog.svelte';
   import IncomingPairDialog from '$lib/components/IncomingPairDialog.svelte';
   import AiChatSidebar from '$lib/components/AiChatSidebar.svelte';
   import WelcomeModal from '$lib/components/WelcomeModal.svelte';
@@ -71,6 +74,7 @@
   const presence = createPresenceTracker();
   const updates = createUpdateChecker(() => settings);
   const recovery = createRecoveryNotices();
+  const mcpAccess = createMcpAccess();
   const frame = createWindowFrame();
 
   let isPairModalOpen = $state(false);
@@ -137,6 +141,16 @@
       console.error('Failed to load initial state:', e);
     } finally {
       await recovery.refresh();
+    }
+  }
+
+  /** Allowing an AI app can also share the vault. */
+  async function refreshMcpSettings() {
+    try {
+      const { mcp } = (await getAppState()).settings;
+      if (settings) settings = { ...settings, mcp };
+    } catch (error) {
+      console.error('Failed to refresh the MCP settings:', error);
     }
   }
 
@@ -384,6 +398,7 @@
   });
 
   let unlistenOpenRequest: UnlistenFn | undefined;
+  let unlistenVaultChanged: UnlistenFn | undefined;
   onMount(async () => {
     window.addEventListener('keydown', handleUndoDeletedItem, true);
     window.addEventListener('keydown', handleAppShortcuts);
@@ -392,11 +407,15 @@
     await Promise.all([
       p2p.start(),
       presence.start(),
+      mcpAccess.start(),
       listen('app:open-request', () => void handleOpenRequest()).then((unlisten) => (unlistenOpenRequest = unlisten)),
+      // Another program changed the folder.
+      listen('vault:changed', () => void refreshItems()).then((unlisten) => (unlistenVaultChanged = unlisten)),
     ]);
     await loadInitialData();
     await tick();
     syncWindowBackground();
+    void runBenchIfEnabled(performance.now());
     acceptsOpenRequests = true;
     await handleOpenRequest();
     updates.start();
@@ -407,7 +426,9 @@
     window.removeEventListener('keydown', handleUndoDeletedItem, true);
     window.removeEventListener('keydown', handleAppShortcuts);
     unlistenOpenRequest?.();
+    unlistenVaultChanged?.();
     recovery.stop();
+    mcpAccess.stop();
     p2p.stop();
     presence.stop();
     updates.stop();
@@ -610,6 +631,12 @@
       activeVault = data.active_vault;
     }}
   />
+
+  {#if mcpAccess.state.asking.length}
+    {#key mcpAccess.state.asking[0].name}
+      <McpAccessDialog client={mcpAccess.state.asking[0]} vault={activeVault} onAnswer={() => void refreshMcpSettings()} />
+    {/key}
+  {/if}
 
   <IncomingPairDialog
     request={p2p.state.incomingRequest}

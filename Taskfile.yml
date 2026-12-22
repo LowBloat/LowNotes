@@ -1,0 +1,87 @@
+# LowNotes. Run with `wails3 task <name>`.
+version: '3'
+
+vars:
+  APP_NAME: LowNotes
+  BIN_DIR: bin
+  GO_RELEASE_FLAGS: -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"
+
+env:
+  CGO_ENABLED: '0'
+
+tasks:
+  frontend:
+    summary: Builds the Svelte interface into build/ (embedded in the binary)
+    cmds:
+      - bun run build
+
+  syso:
+    summary: Windows icon, manifest and version info
+    cmds:
+      - wails3 generate syso -arch amd64 -icon packaging/wails/icon.ico -manifest packaging/wails/wails.exe.manifest -info packaging/wails/info.json -out wails_windows_amd64.syso
+
+  backend:
+    summary: Release Go build only (uses the interface already in build/)
+    deps: [syso]
+    cmds:
+      - go build {{.GO_RELEASE_FLAGS}} -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
+
+  build:
+    summary: Release build (interface + Go binary)
+    cmds:
+      - task: frontend
+      - task: backend
+
+  package:
+    summary: NSIS installer in bin/ (needs makensis on PATH or Tauri's NSIS cache)
+    deps: [build]
+    cmds:
+      - wails3 generate webview2bootstrapper -dir packaging/wails/nsis
+      - powershell -NoProfile -ExecutionPolicy Bypass -File packaging/wails/make-installer.ps1
+
+  release:
+    summary: Installer for users, which takes the place of v0.5 and updates itself
+    deps: [syso, frontend]
+    cmds:
+      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X lownotes/internal/local.Published=yes" -o {{.BIN_DIR}}/release/{{.APP_NAME}}.exe .
+      - go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -X lownotes/internal/local.Published=yes" -o {{.BIN_DIR}}/release/lownotes-mcp.exe ./cmd/lownotes-mcp
+      - wails3 generate webview2bootstrapper -dir packaging/wails/nsis
+      - powershell -NoProfile -ExecutionPolicy Bypass -File packaging/wails/make-installer.ps1 -Release -Binary {{.BIN_DIR}}/release/{{.APP_NAME}}.exe -Bridge {{.BIN_DIR}}/release/lownotes-mcp.exe
+
+  package:linux:
+    summary: .deb, .rpm, Arch package and portable archive in dist/, for users
+    deps: [frontend]
+    cmds:
+      - python packaging/package.py linux
+
+  package:appimage:
+    summary: AppImage in dist/, for users (only on Linux, with GTK 3 and WebKitGTK 4.1)
+    deps: [frontend]
+    cmds:
+      - python packaging/package.py appimage
+
+  package:macos:
+    summary: Application for the updater and .dmg in dist/, for users (Windows does not make the .dmg)
+    deps: [frontend]
+    cmds:
+      - python packaging/package.py macos
+
+  build:dev:
+    summary: Development Go build (assets come from the Vite dev server)
+    cmds:
+      - powershell -NoProfile -Command "if (-not (Test-Path build/index.html)) { New-Item -ItemType Directory -Force build | Out-Null; Set-Content build/index.html '<!doctype html>' }"
+      - go build -buildvcs=false -gcflags=all="-l" -o {{.BIN_DIR}}/{{.APP_NAME}}-dev.exe .
+
+  dev:frontend:
+    summary: Vite dev server on the port wails3 dev picked
+    cmds:
+      - bun run dev --port {{.WAILS_VITE_PORT | default "1420"}} --strictPort
+
+  run:dev:
+    cmds:
+      - '{{.BIN_DIR}}/{{.APP_NAME}}-dev.exe'
+
+  dev:
+    summary: Development mode with hot reload of the interface and rebuilds of Go
+    cmds:
+      - wails3 dev -config packaging/wails/dev.yml -port 1420

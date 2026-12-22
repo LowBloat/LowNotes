@@ -17,6 +17,8 @@ import type {
   LinkEdge,
   LinkOperation,
   LinkOrigin,
+  McpAccess,
+  McpClient,
   McpStatus,
   NoteReadResponse,
   PairInfo,
@@ -206,7 +208,17 @@ export async function saveMcpSettings(enabled: boolean, vaultIds: string[]): Pro
   return await invoke('save_mcp_settings', { enabled, vaultIds });
 }
 
-/** Connected MCP clients are disconnected and must reconnect. */
+/** Makes the notes of the AI brain in the open vault, where they are missing, and serves the vault. */
+export async function createAiBrain(vaultId: string, guide: string, index: string): Promise<void> {
+  return await invoke('mcp_create_brain', { vaultId, guide, index });
+}
+
+/** Allows or refuses an AI app; without access it is forgotten and has to ask again. Allowing it shares `vaultId`. */
+export async function setMcpAccess(client: McpClient, access: McpAccess | '', vaultId?: string): Promise<void> {
+  return await invoke('mcp_set_access', { name: client.name, title: client.title, access, vaultId });
+}
+
+/** Connected MCP clients are disconnected, and have to connect and ask the user again. */
 export async function regenerateMcpToken(): Promise<void> {
   return await invoke('mcp_regenerate_token');
 }

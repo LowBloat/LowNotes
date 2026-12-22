@@ -139,19 +139,6 @@ test('remote images stay blocked until allowed, except upload provider hosts', (
   expect(renderMarkdown('![x](https://evil.example/"onerror="alert(1).png)')).not.toContain('"onerror="');
 });
 
-test('the tauri CSP forbids inline and remote scripts and keeps the IPC and image protocols', async () => {
-  const config = JSON.parse(await Bun.file(new URL('../src-tauri/tauri.conf.json', import.meta.url)).text());
-  const csp = config.app.security.csp as Record<string, string>;
-  expect(csp['script-src']).toBe("'self'");
-  expect(csp['default-src']).toBe("'self'");
-  expect(csp['object-src']).toBe("'none'");
-  for (const value of Object.values(csp)) expect(value).not.toMatch(/unsafe-eval|\*/);
-  expect(csp['connect-src']).toContain('ipc:');
-  expect(csp['connect-src']).toContain('http://ipc.localhost');
-  expect(csp['img-src']).toContain('lownotes-image:');
-  expect(csp['img-src']).toContain('http://lownotes-image.localhost');
-});
-
 test('Excalidraw blocks become numbered drawing placeholders only in the note preview', () => {
   const source = '```excalidraw\n{"a":"<b>"}\n```\n\n```js\nx\n```\n\n```excalidraw\n{}\n```\n';
   const html = renderMarkdown(source, undefined, { drawings: true, drawingEditLabel: 'Editar <desenho>' });

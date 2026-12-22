@@ -1,0 +1,109 @@
+--- a/internal/qng/connection.go
++++ b/internal/qng/connection.go
+@@ -1540,7 +1540,7 @@
+ 
+ 	// Only the client can migrate between paths, so only the server receives packets from different addresses.
+ 	// The path is created before handling the frames, so that the packet can be logged with the path's tuple.
+-	checkPath := c.perspective == protocol.PerspectiveServer && !addrsEqual(p.remoteAddr, c.RemoteAddr())
++	checkPath := pid == protocol.PathIDZero && c.perspective == protocol.PerspectiveServer && !addrsEqual(p.remoteAddr, c.RemoteAddr())
+ 	if checkPath {
+ 		if c.pathManager == nil {
+ 			c.pathManager = newPathManager(
+@@ -2187,6 +2187,10 @@
+ 		// but guard against a packet that races the join.
+ 		if !c.maybeJoinPath(pid) {
+ 			pid = protocol.PathIDZero
++		} else if st := c.multipathOut.paths[pid]; source.IsValid() && st.qntRoute != source {
++			// The peer owns the path's 4-tuple: answers and acknowledgements must
++			// leave for the address its packets come from, not for path 0's.
++			st.qntRoute, st.qntUDPAddr = source, nil
+ 		}
+ 	}
+ 
+@@ -2555,7 +2559,7 @@
+ 	if _, ok := c.multipathOut.paths[pid]; ok {
+ 		return true // already provisioned (we initiated, or a duplicate frame)
+ 	}
+-	if !c.canOpenPath(pid) {
++	if !c.canOpenPath(pid) || c.multipathManager.pathState(pid).abandoned {
+ 		return false
+ 	}
+ 	if err := c.sentPacketHandler.AddPath(pid); err != nil {
+@@ -2681,7 +2685,16 @@
+ 	if err := c.rejectIfMultipathOff("PATH_ABANDON"); err != nil {
+ 		return err
+ 	}
++	first := !c.multipathManager.pathState(frame.PathID).abandoned
+ 	c.multipathManager.handleAbandon(frame.PathID, frame.ErrorCode)
++	if first && frame.PathID != protocol.PathIDZero {
++		if c.multipathOut != nil {
++			delete(c.multipathOut.paths, frame.PathID)
++		}
++		c.sentPacketHandler.RemovePath(frame.PathID)
++		c.receivedPacketHandler.RemovePath(frame.PathID)
++		c.queueControlFrame(&wire.PathAbandonFrame{PathID: frame.PathID})
++	}
+ 	return nil
+ }
+ 
+--- a/iroh/endpoint.go
++++ b/iroh/endpoint.go
+@@ -1683,7 +1683,9 @@
+ 		return nil, ErrNoAddress
+ 	}
+ 
+-	clientTLS, err := clientTLSConfigWithPolicy(e.secretKey, addr.ID, []string{alpn}, e.sessionCache, e.keyExchange)
++	// Without cached sessions: a peer that restarted rejects their early data,
++	// which fails the whole connection.
++	clientTLS, err := clientTLSConfigWithPolicy(e.secretKey, addr.ID, []string{alpn}, nil, e.keyExchange)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -1695,44 +1697,15 @@
+ 		defer cancel()
+ 	}
+ 
+-	// With a resumable ticket DialEarly returns at the 0-RTT window, before any
+-	// packet from the peer, so success says nothing about whether the target
+-	// answers. Handshake completion is the first real evidence, needed for every
+-	// target except one the path selector has already proven.
+-	var firstErr error
+-	if target, ok := e.provenTarget(addr.ID, dials); ok {
+-		qc, err := e.transport.DialEarly(ctx, target, clientTLS, e.quicConf)
+-		if err == nil {
+-			return &Connecting{ep: e, qc: qc, remoteID: addr.ID, addr: addr, alpn: alpn}, nil
+-		}
+-		firstErr = err
+-	}
++	// A peer that restarted no longer answers where it last did, so even that
++	// target, which dialTargets puts first, only gets a head start.
+ 	qc, err := e.dialAny(ctx, dials, clientTLS)
+ 	if err != nil {
+-		if firstErr == nil {
+-			firstErr = err
+-		}
+-		return nil, fmt.Errorf("iroh: connect to %s: %w", addr.ID, tlsHandshakeFailure(firstErr))
++		return nil, fmt.Errorf("iroh: connect to %s: %w", addr.ID, tlsHandshakeFailure(err))
+ 	}
+ 	return &Connecting{ep: e, qc: qc, remoteID: addr.ID, addr: addr, alpn: alpn}, nil
+ }
+ 
+-// provenTarget returns the one of targets that the path selector currently
+-// prefers for id, if any. A dial to it needs no further evidence that id
+-// answers there.
+-func (e *Endpoint) provenTarget(id key.EndpointID, targets []net.Addr) (net.Addr, bool) {
+-	sel, ok := e.goodTarget(id)
+-	if !ok {
+-		return nil, false
+-	}
+-	for _, target := range targets {
+-		if e.sock.PathAddr(id, target).String() == sel {
+-			return target, true
+-		}
+-	}
+-	return nil, false
+-}
+-
+ // dialAny starts a handshake with each target dialAttemptDelay apart and returns
+ // the first whose handshake completes, so unreachable direct addresses delay the
+ // relay path by that step rather than by dialAttemptTimeout each. Losing

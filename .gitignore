@@ -16,3 +16,6 @@ test-results/
 *.pyc
 /dist
 /release-assets
+/bin
+*.syso
+packaging/wails/nsis/MicrosoftEdgeWebview2Setup.exe
