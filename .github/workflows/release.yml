@@ -30,7 +30,8 @@ concurrency:
 env:
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   # The signatures name the version: LowNotes refuses an update that does not.
-  SIGN: bunx @tauri-apps/cli@2.11.5 signer sign --app-version
+  # The key has no password. Without saying so, the command waits for one for ever.
+  SIGN: bunx @tauri-apps/cli@2.11.5 signer sign --password= --app-version
 
 jobs:
   verify:
