@@ -52,6 +52,8 @@ jobs:
   checks:
     name: Checks
     uses: ./.github/workflows/ci.yml
+    with:
+      skip_macos: true
 
   windows:
     name: Windows x64
@@ -126,6 +128,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # GitHub often has no macOS machine free, and then ends the job. The release does
+  # not wait for it: publish-macos adds these files. If this job failed, "Re-run
+  # failed jobs" makes it again without touching what was published.
   macos:
     name: macOS universal (Apple Silicon + Intel)
     needs: [verify]
@@ -138,6 +143,10 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || env.RELEASE_TAG }}
       - uses: ./.github/actions/setup
+      - name: Go tests
+        run: go test -count=1 -timeout 15m -tags production,purego . ./internal/... ./cmd/...
+        env:
+          CGO_ENABLED: "0"
       - name: Make the application and the .dmg
         run: python3 packaging/package.py macos
       - name: Check the seal of the application
@@ -155,7 +164,7 @@ jobs:
 
   publish:
     name: Publish on GitHub Releases
-    needs: [verify, checks, windows, linux, macos]
+    needs: [verify, checks, windows, linux]
     # A manual run with dry_run builds every package and stops here.
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-22.04
@@ -176,7 +185,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: lownotes-*
+          pattern: lownotes-{windows,linux}
           path: release-assets
           merge-multiple: true
 
@@ -203,11 +212,19 @@ jobs:
           python3 .github/scripts/render_pkgbuild.py "$VERSION" release-assets
 
       # The code of the updater itself: nobody could install a release that fails here.
+      # It comes from the commit of this workflow, which knows what must be there.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: check
       - name: Check the signatures as LowNotes does
+        working-directory: check
         run: go test -count=1 -run TestFilesOfARelease ./internal/updates
         env:
           CGO_ENABLED: "0"
           LOWNOTES_RELEASE_FOLDER: ${{ github.workspace }}/release-assets
+          LOWNOTES_RELEASE_WITHOUT_MACOS: "yes"
+      - run: rm -rf check
 
       - name: Make the SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
@@ -242,3 +259,58 @@ jobs:
           mapfile -t files < <(find release-assets -maxdepth 1 -type f)
           gh release upload "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  publish-macos:
+    name: Add macOS to the release
+    needs: [verify, macos, publish]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: lownotes-*
+          path: release-assets
+          merge-multiple: true
+      - name: Add macOS to latest.json
+        run: python3 .github/scripts/update_manifest.py
+      - name: Check the signatures as LowNotes does
+        run: go test -count=1 -run TestFilesOfARelease ./internal/updates
+        env:
+          CGO_ENABLED: "0"
+          LOWNOTES_RELEASE_FOLDER: ${{ github.workspace }}/release-assets
+      - name: Add the new files to SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir add
+          mv release-assets/LowNotes-"$VERSION"-macos-* release-assets/latest.json add/
+          cd add
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --output published
+          grep -v -E ' (latest\.json|LowNotes-.*-macos-.*)$' published > SHA256SUMS
+          rm published
+          find . -maxdepth 1 -type f ! -name '*.sha256' ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum >> SHA256SUMS
+          sort -k2 -o SHA256SUMS SHA256SUMS
+          cat SHA256SUMS
+      - name: Attest the provenance of the files
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            add/LowNotes-*
+            add/latest.json
+            add/SHA256SUMS
+      - name: Publish the files, latest.json last
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" add/LowNotes-* add/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" add/latest.json --repo "$GITHUB_REPOSITORY" --clobber

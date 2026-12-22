@@ -15,6 +15,11 @@ on:
   workflow_dispatch:
   # The release workflow reuses these checks before building installers.
   workflow_call:
+    inputs:
+      skip_macos:
+        description: The caller tests on macOS itself
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,15 +76,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-2022, tags: production }
-          - { os: ubuntu-22.04, tags: "production,purego,gtk3" }
-          - { os: macos-latest, tags: "production,purego" }
+        os: ${{ fromJSON(inputs.skip_macos && '["windows-2022","ubuntu-22.04"]' || '["windows-2022","ubuntu-22.04","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       CGO_ENABLED: "0"
-      TAGS: ${{ matrix.tags }}
+      TAGS: ${{ startsWith(matrix.os, 'windows') && 'production' || startsWith(matrix.os, 'ubuntu') && 'production,purego,gtk3' || 'production,purego' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup
