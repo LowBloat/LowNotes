@@ -169,6 +169,11 @@ def appimage(test):
     compile_go("linux", "amd64", "./cmd/lownotes-mcp", stage / "bin/lownotes-mcp", not test)
     (stage / "LowNotes.desktop").write_bytes(text(ROOT / "packaging/linux/LowNotes.desktop"))
     shutil.copy(ROOT / "packaging/linux/icons/256.png", stage / "lownotes.png")
+    # Wails looks into /lib first, where Ubuntu has only a link to /usr/lib, and then breaks
+    # the path of the helpers in its copy of WebKit: "/usr././webkit2gtk-4.1". So it gets a
+    # copy of the system without that link.
+    for folder in ["usr/lib/x86_64-linux-gnu", "usr/share/glib-2.0/schemas", "etc/alternatives"]:
+        shutil.copytree(Path("/") / folder, stage / "system" / folder, symlinks=True, ignore=shutil.ignore_patterns("*.a"))
     (stage / "wails.yaml").write_text(json.dumps(appimage_config(), indent=2), encoding="utf-8")
     # "generate appimage" does not know a program that loads GTK by itself, as ours does.
     # The one that does is still an experiment in Wails 3.1.
@@ -187,7 +192,7 @@ def appimage_config():
         },
         "build": {"output": "bin"},
         "binaries": {"lownotes-mcp": {"package": "."}},  # already built
-        "packages": {"appimage": {"gtk_version": 3, "desktop_entry": "LowNotes.desktop"}},
+        "packages": {"appimage": {"gtk_version": 3, "runtime_root": "system", "desktop_entry": "LowNotes.desktop"}},
     }
 
 
