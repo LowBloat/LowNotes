@@ -84,8 +84,6 @@ and start `bin/LowNotes.exe`. Without `LOWNOTES_CONFIG_DIR` the settings live in
   the real window. `cmd/headless` is the backend without a window, used by both.
 - `bin/LowNotes.exe` is now 35,030,016 bytes (phase 3 included), 28,925,952 before P2P.
 - Two networks behind NAT: pairing worked in a manual test. macOS and Linux only type-check.
-- Damaged `settings.json` still falls back to defaults, which loses the vault identity. The Rust app
-  recovers it from a backup; port that before using real vaults.
 
 ## P2P phase 2: live editing (2026-12-21)
 
@@ -168,24 +166,49 @@ Known limits:
   cause is in v0.5's own code, whoever sends the rename. v6 receives such renames correctly.
 - v0.5.4 forgets a request to synchronize made during another one; the change then goes out within a
   minute.
-- `[[links]]` in the text are not rewritten when a note is renamed.
 - Pictures are stored and passed on, not displayed.
 - Unfinished `pending-moves` and `pending-create` of v0.5 are reported, not completed: close v0.5
   normally before opening its vault with v6.
-- Not tested: two networks, sleep and resume, macOS and Linux at run time.
+
+## Phase 4: hardening (2026-12-21)
+
+- **Settings.** A damaged `settings.json` is recovered from its backup, keeping the vault identity.
+- **Content policy.** SvelteKit writes it into the page (`svelte.config.js`, hash mode). In the real
+  Windows window the app works without violations, and inline scripts, `on...` handlers, `new Function`
+  and outside requests are blocked. `tests/e2e/csp.pw.ts` checks the built page.
+- **Links on rename.** `references.go` finds `[[wikilinks]]` and Markdown links with a CommonMark parser
+  (goldmark); `refsync.go` ports `reference_sync.rs`. The rewrite must be the same on every device, down
+  to the Yjs operations, or documents diverge. `../spikes/reference-interop/compare.sh` compares it with
+  v0.5's own code: identical documents in 4,800 random histories. In 40,000 texts with odd syntax,
+  90,974 links matched; v0.5 alone saw 3,612 and v6 alone 48.
+  600 notes with links: 5 to 6 s the first time the vault is opened, then 0.03 s; renaming a note 0.4 s,
+  a folder 1.3 to 2.5 s.
+- **Sleep and network changes.** The local addresses are checked every 5 s, and a gap in the clock means
+  the computer slept; both reconnect at once. `../spikes/pairing-interop/sleep.ts` freezes one process
+  for 45 s: the edit made meanwhile arrived 0.15 s after it resumed.
+- **Hostile peers.** Damaged histories, catalogs and link sets (`hostile_test.go`, seeds from
+  `LOWNOTES_HOSTILE_FROM`) must not crash, hang or leave the vault. A catalog with names this system
+  cannot create is refused before anything is written. A panic becomes an error of that one exchange.
+- **Lost notes, found by the random histories (seed 1006) and fixed.** When a folder was deleted and its
+  notes went to another folder with the same path, they followed the old folder to the trash.
+  `TestNotesOutliveTheFolderTheyLeft` covers it. v0.5 has the same condition in `materialize`
+  (`catalog_sync.rs`), not confirmed there with a test. 40 other histories passed after the fix.
+- **macOS and Linux.** Both compile from Windows with the `purego` build tag, which is experimental in
+  Wails v3.1.0. Nothing ran on them.
+
+Not tested: synchronization and live editing across two real networks (only pairing was), real sleep of
+a computer, macOS and Linux at run time, including the content policy on their origin.
 
 ## Not done, incomplete or different from the Rust app
 
 - Out of scope per the spec (stubbed): history/retention, MCP, updater, SQLite image store and local
   images (`convertFileSrc` points at an unserved path), AI/RAG/web search, export, "Open with",
   tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
-- No Content-Security-Policy: Tauri injected one from `tauri.conf.json`; Wails serves assets without
-  it. The Tauri CSP tests (`tests/window-config.test.ts`, the CSP case in `tests/markdown.test.ts`,
-  `tests/e2e/csp.pw.ts`) were removed with `src-tauri/`.
+- The updater is not ported: two e2e tests about it are marked `fixme`.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.
-- Wikilinks use a light scanner (fences, inline code, `![[embeds]]` skipped) instead of a CommonMark
-  parser, and Markdown `[x](note.md)` links are not graph edges.
+- The link graph (`links.go`) uses a light scanner, not the parser of `references.go`, and Markdown
+  `[x](note.md)` links are not graph edges.
 - Installer: NSIS is not installed system-wide; `packaging/wails/make-installer.ps1` uses `makensis` from
   PATH or from Tauri's cache (`%LOCALAPPDATA%\tauri\NSIS`, created by the baseline's Tauri bundle). With
   that cache present `wails3 task package` produced `bin/LowNotes-amd64-installer.exe` (12,680,917 bytes,

@@ -211,7 +211,7 @@ func (f *files) receiveCatalog(remote *catalog, device string) (int, error) {
 	if err := f.prepare(device); err != nil {
 		return 0, err
 	}
-	if err := inOrder(func() error { return f.mergeCatalog(remote) }, func() error { return f.step("catalog") }); err != nil {
+	if err := inOrder(func() error { return f.admitCatalog(remote) }, func() error { return f.step("catalog") }); err != nil {
 		return 0, err
 	}
 	return f.materialize(device)
@@ -232,11 +232,19 @@ func (f *files) materialize(device string) (int, error) {
 		return 0, err
 	}
 	var items []structureItem
+	leaving := idSet{} // folders, by path
+	for id, old := range paths {
+		if e := entries[id]; e != nil && e.isDir && (e.deleted() || old != e.path) {
+			leaving[old] = struct{}{}
+		}
+	}
 	var trashed map[string]trashedItem
 	for _, id := range sortedKeys(entries) {
 		e := entries[id]
 		if old, bound := paths[id]; bound {
-			if !e.deleted() && old == e.path || !f.exists(old) {
+			// What now belongs to another folder with the same name stays where it
+			// is, and still has to come out of the one that goes.
+			if !e.deleted() && old == e.path && !isInside(old, leaving) || !f.exists(old) {
 				continue
 			}
 			item := structureItem{ID: id, Old: old, IsDir: e.isDir, Location: e.location}
@@ -295,6 +303,18 @@ func (f *files) materialize(device string) (int, error) {
 	)
 }
 
+func isInside(path string, folders idSet) bool {
+	if len(folders) == 0 {
+		return false
+	}
+	for folder, _ := splitPath(path); folder != ""; folder, _ = splitPath(folder) {
+		if folders.has(folder) {
+			return true
+		}
+	}
+	return false
+}
+
 // settle records what is in place and that this device applied the catalog.
 func (f *files) settle(paths map[string]string, applied *catalog, device string) error {
 	entries, err := f.entries()
@@ -322,10 +342,13 @@ func (f *files) settle(paths map[string]string, applied *catalog, device string)
 			paths[id] = e.path
 		}
 	}
-	if err := f.savePlaced(paths); err != nil {
-		return err
-	}
-	return f.transact(func(c *catalog) (*catalog, error) { return c, c.acknowledge(device, applied.operationIDs()) })
+	return inOrder(
+		func() error { return f.savePlaced(paths) },
+		func() error { return f.followAll(entries) },
+		func() error {
+			return f.transact(func(c *catalog) (*catalog, error) { return c, c.acknowledge(device, applied.operationIDs()) })
+		},
+	)
 }
 
 func depth(path string) int { return strings.Count(path, "/") }
@@ -333,6 +356,8 @@ func depth(path string) int { return strings.Count(path, "/") }
 // finishStructure can start over at any point: each step first looks at what a
 // previous attempt left done.
 func (f *files) finishStructure(folder string, intent *structureIntent) error {
+	defer clear(f.looked)
+	clear(f.looked)
 	if err := f.mergeCatalog(intent.Catalog); err != nil {
 		return err
 	}

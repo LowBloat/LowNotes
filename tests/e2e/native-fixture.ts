@@ -1,13 +1,14 @@
 import { expect, type Page } from '@playwright/test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import type { VaultItem } from '../../src/lib/types';
 
-const APP_VERSION: string = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+// From @wailsio/runtime: objects and the window methods the interface uses.
+const WINDOW = 6;
+const WINDOW_METHODS: Record<number, string> = { 2: 'close', 14: 'isMaximised', 17: 'minimise', 35: 'setZoom', 39: 'toggleMaximise' };
 
 /** Exercise the real frontend and IPC arguments against an isolated native adapter.
- * Native persistence/protocol behavior is covered by the Rust integration suite.
+ * Native persistence/protocol behavior is covered by the Go tests.
  */
 export async function openVault(page: Page, options: {
   source?: string; theme?: 'light' | 'dark'; palette?: string;
@@ -67,7 +68,10 @@ export async function openVault(page: Page, options: {
     mcp: { enabled: false, vault_ids: [] as string[] },
   };
   page.on('pageerror', error => errors.push(error.message));
-  await page.exposeFunction('nativeInvokeMock', async (command: string, args: Record<string, any>) => {
+  const emit = (event: string, payload: Record<string, unknown>) => page.evaluate(({ event, payload }) => {
+    (window as typeof window & Record<string, any>)._wails.dispatchWailsEvent({ name: event, data: payload });
+  }, { event, payload });
+  const invoke = async (command: string, args: Record<string, any>): Promise<unknown> => {
     calls.push({ command, args });
     if (command.startsWith('history_')) historyActions.push({ command, args });
     switch (command) {
@@ -112,10 +116,7 @@ export async function openVault(page: Page, options: {
         if (args.expectedHash !== fingerprint()) throw 'history.noteChanged';
         const replacement = args.versionId ? options.history?.versionContent ?? '' : args.content;
         doc.transact(() => { text.delete(0, text.length); text.insert(0, replacement); });
-        await page.evaluate(({ update, path }) => {
-          const globals = window as typeof window & Record<string, any>;
-          for (const handler of globals.__listeners['p2p:crdt-update'] ?? []) globals.__callbacks[handler]({ payload: { type: 'RemoteCrdtUpdate', note_path: path, update, vault_id: 'fixture' } });
-        }, { update: Array.from(Y.encodeStateAsUpdate(doc)), path: notePath });
+        await emit('p2p:crdt-update', { type: 'RemoteCrdtUpdate', note_path: notePath, update: Array.from(Y.encodeStateAsUpdate(doc)), vault_id: 'fixture' });
         return notePath;
       }
       case 'history_trash_read': return options.history?.trashContent ?? '';
@@ -149,35 +150,30 @@ export async function openVault(page: Page, options: {
       case 'links_get': return [];
       case 'retry_credentials': settings.credential_error = ''; return settings;
       case 'get_update_policy': return { channel: 'windows', can_install: true, updater_target: null };
-      case 'plugin:updater|check': return options.update
-        ? { rid: 1, currentVersion: APP_VERSION, version: options.update.version, date: null, body: options.update.body, rawJson: {} }
-        : null;
-      case 'plugin:app|version': return APP_VERSION;
-      case 'plugin:opener|open_url': openedUrls.push(args.url); return null;
+      case 'bench_config': throw 'bench disabled';
+      case 'open_url': openedUrls.push(args.url); return null;
       default: return null;
     }
+  };
+  // Every native call is one request of the Wails runtime: an object, one of
+  // its methods and the arguments. Object 0 is the bound Go service.
+  await page.route('**/wails/runtime', async (route) => {
+    const { object, method, args } = route.request().postDataJSON();
+    const answer = (value: unknown, status = 200) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value ?? null) });
+    if (object === WINDOW) {
+      calls.push({ command: `window:${WINDOW_METHODS[method] ?? method}`, args: args ?? {} });
+      return answer(method === 14 ? false : null);
+    }
+    if (object !== 0) return answer(null);
+    try {
+      const [command, commandArgs] = args.args;
+      await answer(await invoke(command, commandArgs));
+    } catch (error) {
+      await answer({ kind: 'RuntimeError', message: String(error) }, 422);
+    }
   });
-  await page.addInitScript(() => {
-    let id = 0;
-    const callbacks: Record<number, (event: unknown) => void> = {};
-    const listeners: Record<string, number[]> = {};
-    const globals = window as typeof window & Record<string, any>;
-    globals.__callbacks = callbacks;
-    globals.__listeners = listeners;
-    globals.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener(event: string, eventId: number) {
-      listeners[event] = (listeners[event] ?? []).filter(value => value !== eventId);
-    } };
-    globals.__TAURI_INTERNALS__ = {
-      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-      transformCallback(fn: (event: unknown) => void) { callbacks[++id] = fn; return id; },
-      unregisterCallback(callbackId: number) { delete callbacks[callbackId]; },
-      convertFileSrc(path: string, protocol = 'asset') { return `http://${protocol}.localhost/${encodeURIComponent(path)}`; },
-      async invoke(command: string, args: Record<string, any> = {}) {
-        if (command === 'plugin:event|listen') { (listeners[args.event] ??= []).push(args.handler); return ++id; }
-        return globals.nativeInvokeMock(command, args);
-      },
-    };
-  });
+  await page.route('**/wails/custom.js', (route) => route.fulfill({ status: 404 }));
   await page.goto('/');
   await expect(page.locator('.cm-content')).toBeVisible();
   return {
@@ -190,27 +186,15 @@ export async function openVault(page: Page, options: {
     /** Change the note as another device would and deliver the result. */
     async remoteEdit(change: (text: Y.Text) => void) {
       change(text);
-      const update = Array.from(Y.encodeStateAsUpdate(doc));
-      await page.evaluate(update => {
-        const globals = window as typeof window & Record<string, any>;
-        for (const handler of globals.__listeners['p2p:crdt-update'] ?? []) {
-          globals.__callbacks[handler]({ event: 'p2p:crdt-update', id: handler,
-            payload: { type: 'RemoteCrdtUpdate', note_path: 'Lista.md', update } });
-        }
-      }, update);
+      await emit('p2p:crdt-update', { type: 'RemoteCrdtUpdate', note_path: 'Lista.md', update: Array.from(Y.encodeStateAsUpdate(doc)) });
     },
     /** Launch LowNotes again with a folder or note, as "Open with LowNotes" does. */
     async requestOpen(request: { vault_path: string; note_path: string | null; known_vault: boolean }) {
       openRequest = request;
-      await this.emit('app:open-request', {});
+      await emit('app:open-request', {});
     },
-    /** Deliver a native event to the page, as the Rust side would. */
-    async emit(event: string, payload: Record<string, unknown>) {
-      await page.evaluate(({ event, payload }) => {
-        const globals = window as typeof window & Record<string, any>;
-        for (const handler of globals.__listeners[event] ?? []) globals.__callbacks[handler]({ event, id: handler, payload });
-      }, { event, payload });
-    },
+    /** Deliver a native event to the page, as the Go side would. */
+    emit,
     destroy() { doc.destroy(); },
   };
 }

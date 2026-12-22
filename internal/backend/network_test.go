@@ -116,9 +116,13 @@ func TestSecretsStayOutOfTheSettingsFile(t *testing.T) {
 		t.Fatal("the identity changed after a restart")
 	}
 
-	// A replaced secret leaves nothing behind.
+	// A replaced secret stays only while the backup of the settings names it.
 	before := len(store.snapshot())
 	call(t, app, "network_regenerate_pair_code", nil)
+	if len(store.snapshot()) != before+1 {
+		t.Fatal("the backup names a secret that is gone")
+	}
+	call(t, app, "save_theme", map[string]any{"theme": "sepia"})
 	if app.settings.Vaults[0].PairingToken == vault.PairingToken || len(store.snapshot()) != before {
 		t.Fatalf("token kept, or %d entries became %d", before, len(store.snapshot()))
 	}
@@ -140,6 +144,68 @@ func TestSecretsStayOutOfTheSettingsFile(t *testing.T) {
 	defer locked.StopNetwork()
 	if locked.network.Load() == nil || locked.settings.Vaults[0].SecretKey != vault.SecretKey {
 		t.Fatal("the identity did not come back")
+	}
+}
+
+func TestDamagedSettingsKeepTheIdentity(t *testing.T) {
+	app, _, reload := onlineApp(t)
+	call(t, app, "network_regenerate_pair_code", nil)
+	vault := app.settings.Vaults[0]
+	call(t, app, "save_theme", map[string]any{"theme": "dark"})
+	takeNotices()
+	for _, damage := range []string{"", "{\"vaults\": [", "null", strings.Repeat("\x00", 512)} {
+		must0(t, os.WriteFile(settingsFile(), []byte(damage), 0o600))
+		got := reload()
+		if len(got.settings.Vaults) != 1 || got.settings.Vaults[0].SecretKey != vault.SecretKey || got.settings.Vaults[0].PairingToken != vault.PairingToken {
+			t.Fatalf("%.20q: the identity is lost", damage)
+		}
+		if notices := takeNotices(); len(notices) != 1 || !notices[0].Recovered {
+			t.Fatalf("%.20q: %v", damage, notices)
+		}
+	}
+	kept, _ := filepath.Glob(filepath.Join(ConfigDir(), ".settings.json.corrupt-*"))
+	if len(kept) != 4 {
+		t.Fatalf("%d damaged files kept aside", len(kept))
+	}
+
+	// Without a backup either, the defaults must not replace what is left.
+	must0(t, os.WriteFile(settingsFile(), []byte("damaged"), 0o600))
+	must0(t, os.WriteFile(backupPath(settingsFile()), []byte("damaged too"), 0o600))
+	broken := reload()
+	if e := callErr(broken, "save_theme", map[string]any{"theme": "dark"}); e != "storage.corrupt" {
+		t.Fatalf("%q", e)
+	}
+	if data, _ := os.ReadFile(settingsFile()); string(data) != "damaged" {
+		t.Fatal("the damaged settings were replaced")
+	}
+	if notices := takeNotices(); len(notices) != 1 || notices[0].Recovered {
+		t.Fatalf("%v", notices)
+	}
+}
+
+func TestSecretsLeaveTheBackupOfOldSettings(t *testing.T) {
+	t.Setenv("LOWNOTES_CONFIG_DIR", t.TempDir())
+	secret := p2p.NewSecretKey()
+	old := defaultSettings()
+	old.Vaults = []VaultConfig{{ID: "v", Path: t.TempDir(), SecretKey: secret, PairingToken: "token"}}
+	must0(t, os.WriteFile(settingsFile(), mustJSON(old), 0o600))
+	settings := loadSettings()
+	must0(t, settings.save())
+	files, _ := filepath.Glob(filepath.Join(ConfigDir(), "*"))
+	if len(files) != 2 {
+		t.Fatal(files)
+	}
+	for _, file := range files {
+		if data, _ := os.ReadFile(file); strings.Contains(string(data), secret) {
+			t.Errorf("%s holds a secret", filepath.Base(file))
+		}
+	}
+}
+
+func must0(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -200,6 +266,7 @@ func TestVaultChangeMovesTheNetwork(t *testing.T) {
 	}
 	entries := len(store.snapshot())
 	call(t, app, "forget_vault", map[string]any{"vaultId": second})
+	call(t, app, "save_theme", map[string]any{"theme": "dark"}) // the backup named them
 	if app.network.Load().VaultID() != first || len(store.snapshot()) != entries-2 {
 		t.Fatalf("network or secrets kept: %d of %d entries", len(store.snapshot()), entries)
 	}

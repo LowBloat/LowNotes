@@ -217,14 +217,26 @@ func sharesHistory(a, b *crdt.Doc) bool {
 // made to the Markdown outside the app. A missing note is an error: neither a
 // delayed save of the editor nor an edit of another device recreates it.
 func (f *files) noteDoc(path string) (*crdt.Doc, error) {
+	doc, fresh, err := f.loadDoc(path)
+	if err == nil && fresh {
+		if err = writeState(f.root, path, doc.EncodeStateAsUpdate()); err != nil {
+			delete(f.docs, path)
+			return nil, err
+		}
+	}
+	return doc, err
+}
+
+// loadDoc is noteDoc, except that a history made now is not on disk yet.
+func (f *files) loadDoc(path string) (doc *crdt.Doc, fresh bool, err error) {
 	if !isMarkdown(path) {
-		return nil, errors.New("CRDT path must be a Markdown note")
+		return nil, false, errors.New("CRDT path must be a Markdown note")
 	}
 	content, err := readNoteFile(f.root, path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	doc := f.docs[path]
+	doc = f.docs[path]
 	if doc == nil {
 		// The ones in use come back; a vault may have thousands.
 		for other := range f.docs {
@@ -235,35 +247,32 @@ func (f *files) noteDoc(path string) (*crdt.Doc, error) {
 		}
 		state, err := readState(f.root, path)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if state == nil {
-			state = seedState(path, content)
-			if err := writeState(f.root, path, state); err != nil {
-				return nil, err
-			}
+			state, fresh = seedState(path, content), true
 		}
 		if doc, err = docFromState(state); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		f.docs[path] = doc
 	}
 	if textOf(doc) == content {
-		return doc, nil
+		return doc, fresh, nil
 	}
 	if modifiedAt(filepath.Join(f.root, path)) > modifiedAt(stateFile(f.root, path)) {
 		replaceText(doc, content)
-		return doc, f.commit(path, doc)
+		return doc, false, f.commit(path, doc)
 	}
 	// The history is newer than a different Markdown, as when a backup tool put
 	// an old file back. Keep both.
 	copied, _, err := f.keepCopy(conflictPath(path, content), content, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f.copied = true
 	reportRecovery(filepath.Join(f.root, copied), true)
-	return doc, f.commit(path, doc)
+	return doc, false, f.commit(path, doc)
 }
 
 func modifiedAt(file string) int64 {
@@ -395,11 +404,11 @@ func (f *files) replaceNote(path, content string) ([]byte, bool, error) {
 // live contact are not apart: their edits only crossed on the way. conflict is
 // the path of a copy made now.
 func (f *files) receiveState(path string, incoming []byte, live bool) (state []byte, changed bool, conflict string, err error) {
-	remote, err := docFromState(incoming)
+	received, err := docFromState(incoming)
 	if err != nil {
 		return nil, false, "", err
 	}
-	var local *crdt.Doc
+	var stored *crdt.Doc
 	target, err := safeJoin(f.root, path)
 	if err != nil {
 		return nil, false, "", err
@@ -408,27 +417,36 @@ func (f *files) receiveState(path string, incoming []byte, live bool) (state []b
 	if missing {
 		// Whatever is left of a note deleted outside the app still counts.
 		if state, err = readState(f.root, path); err == nil && state != nil {
-			local, err = docFromState(state)
+			stored, err = docFromState(state)
 		} else if err == nil {
-			local = crdt.New()
+			stored = crdt.New()
 		}
 	} else {
-		local, err = f.noteDoc(path)
+		stored, err = f.noteDoc(path)
 	}
 	if err != nil {
 		return nil, false, "", err
 	}
-	before := local.EncodeStateAsUpdate()
+	// Links that follow a rename are no edit of either device.
+	local, err := f.followIn(path, stored)
+	if err != nil {
+		return nil, false, "", err
+	}
+	remote, err := f.followIn(path, received)
+	if err != nil {
+		return nil, false, "", err
+	}
+	before := stored.EncodeStateAsUpdate()
 	localText, remoteText := textOf(local), textOf(remote)
 	mine, theirs := local.StateVector(), remote.StateVector()
 	ignore := maintenanceClients(local, remote)
 	apart := !(live && sharesHistory(local, remote)) && localText != remoteText && hasMore(mine, theirs, ignore) && hasMore(theirs, mine, ignore)
 
-	merged, err := docFromState(before) // the cached document stays valid on failure
+	merged, err := docFromState(local.EncodeStateAsUpdate()) // the cached document stays valid on failure
 	if err != nil {
 		return nil, false, "", err
 	}
-	if err := crdt.ApplyUpdateV1(merged, incoming, nil); err != nil {
+	if err := crdt.ApplyUpdateV1(merged, remote.EncodeStateAsUpdate(), nil); err != nil {
 		return nil, false, "", err
 	}
 	if apart {
@@ -444,21 +462,24 @@ func (f *files) receiveState(path string, incoming []byte, live bool) (state []b
 			conflict = name
 		}
 		// The other device derives the author from the bytes it received.
-		if stored, err := readState(f.root, path); err == nil && stored != nil {
-			before = stored
+		if file, err := readState(f.root, path); err == nil && file != nil {
+			before = file
 		}
 		if merged, err = resolveWith(merged, path, winner, before, incoming); err != nil {
 			return nil, false, "", err
 		}
 	}
+	if merged, err = f.followIn(path, merged); err != nil {
+		return nil, false, "", err
+	}
 	history := fingerprint(merged)
 	state = merged.EncodeStateAsUpdate()
-	if history == fingerprint(remote) {
+	if history == fingerprint(received) {
 		// Two libraries write one document in different ways. Keep the bytes of
 		// the other device, so that both have the same file and hash.
 		state = incoming
 	}
-	if !missing && history == fingerprint(local) {
+	if !missing && history == fingerprint(stored) {
 		return state, false, conflict, writeState(f.root, path, state)
 	}
 	if err := f.commitAs(path, merged, state); err != nil {

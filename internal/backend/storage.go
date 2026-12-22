@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,11 @@ func retry(op func() error) error {
 		time.Sleep(time.Duration(5*(attempt+1)) * time.Millisecond)
 	}
 	return err
+}
+
+func readFile(path string) (data []byte, err error) {
+	err = retry(func() error { data, err = os.ReadFile(path); return err })
+	return data, err
 }
 
 func renamePath(from, to string) error { return retry(func() error { return os.Rename(from, to) }) }
@@ -71,11 +77,11 @@ func inOrder(steps ...func() error) error {
 
 func removeAll(path string) error { return retry(func() error { return os.RemoveAll(path) }) }
 
-// writeAtomic writes through a temporary file in the same folder, flushes
-// it, and renames it over the target.
 // flush survives a power failure. Tests do without.
 var flush = (*os.File).Sync
 
+// writeAtomic writes through a temporary file in the same folder, flushes
+// it, and renames it over the target.
 func writeAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -108,7 +114,7 @@ func writeValidated(path string, data []byte, valid func([]byte) bool) error {
 	if !valid(data) {
 		return errors.New("refusing to persist invalid data")
 	}
-	previous, err := os.ReadFile(path)
+	previous, err := readFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -132,7 +138,7 @@ func writeValidated(path string, data []byte, valid func([]byte) bool) error {
 // damaged file is kept aside and replaced by its backup; without a valid one
 // it stays where it is, and the caller must not write defaults over it.
 func readValidated(path string, valid func([]byte) bool) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	missing := errors.Is(err, fs.ErrNotExist)
 	if err != nil && !missing {
 		return nil, err
@@ -140,7 +146,7 @@ func readValidated(path string, valid func([]byte) bool) ([]byte, error) {
 	if !missing && valid(data) {
 		return data, nil
 	}
-	backup, backupErr := os.ReadFile(backupPath(path))
+	backup, backupErr := readFile(backupPath(path))
 	if backupErr == nil && valid(backup) {
 		if !missing {
 			if err := quarantine(path, data); err != nil {
@@ -295,12 +301,21 @@ func safeJoin(root, relative string) (string, error) {
 		if strings.HasPrefix(segment, ".") && segment != ".lownotes" {
 			return "", cmdError("errors.hiddenPath")
 		}
-		if strings.ContainsAny(segment, ":*?\"<>|") {
+		if strings.ContainsAny(segment, ":*?\"<>|") || !namable(segment) {
 			return "", cmdError("errors.invalidPathChars")
 		}
 		resolved = filepath.Join(resolved, segment)
 	}
 	return resolved, nil
+}
+
+// namable tells whether this system can have a file with this name and find it
+// again by the same one.
+func namable(name string) bool {
+	if runtime.GOOS != "windows" {
+		return len(name) <= 255
+	}
+	return utf16Len(name) <= 255 && filepath.IsLocal(name) && strings.TrimRight(name, ". ") == name
 }
 
 func isMarkdown(path string) bool {

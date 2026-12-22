@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/reearth/ygo/crdt"
 )
@@ -17,6 +20,7 @@ import (
 // openVault is the only way to a vault's files. One change runs at a time: a
 // local edit, an edit from another device or a structural change.
 type openVault struct {
+	id    atomic.Value // string, in the settings
 	mu    sync.Mutex
 	clean bool // nothing is left of an interrupted change
 	files files
@@ -36,13 +40,17 @@ type files struct {
 	records  map[string][]trashedItem // what each trash record holds
 	listed   map[string]listedNote    // notes as last offered to a device
 	copied   bool                     // a copy was made since the last manifest
+	scanned  map[string]*noteLinks    // by vault path
+	looked   map[string]bool          // those compared with the files in this change
+
+	rewrote func(path string, state []byte) // the app changed links in a text
 
 	// interrupt stops a change after a step, as a crash would. Only for tests.
 	interrupt func(step string) error
 }
 
 func newOpenVault(root string) *openVault {
-	return &openVault{files: files{root: root, docs: map[string]*crdt.Doc{}, records: map[string][]trashedItem{}, listed: map[string]listedNote{}}}
+	return &openVault{files: files{root: root, docs: map[string]*crdt.Doc{}, records: map[string][]trashedItem{}, listed: map[string]listedNote{}, scanned: map[string]*noteLinks{}, looked: map[string]bool{}}}
 }
 
 func (f *files) step(name string) error {
@@ -53,10 +61,17 @@ func (f *files) step(name string) error {
 }
 
 // do runs one change. After one that failed, the next begins by completing what
-// it left: the files on disk decide, not what was in memory.
-func (v *openVault) do(change func(f *files) error) error {
+// it left: the files on disk decide, not what was in memory. A panic is such a
+// failure too: what another device sent must not end the app.
+func (v *openVault) do(change func(f *files) error) (err error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	defer func() {
+		if cause := recover(); cause != nil {
+			slog.Error("vault: a change was abandoned", "panic", cause, "stack", string(debug.Stack()))
+			err = errors.New("internal error")
+		}
+	}()
 	if !v.clean {
 		clear(v.files.docs)
 		v.files.cached = nil
@@ -65,7 +80,8 @@ func (v *openVault) do(change func(f *files) error) error {
 		}
 	}
 	v.clean = false // also after a panic
-	err := change(&v.files)
+	clear(v.files.looked)
+	err = change(&v.files)
 	v.clean = err == nil
 	return err
 }
@@ -166,6 +182,29 @@ func (f *files) mergeCatalog(remote *catalog) error {
 	return f.transact(func(c *catalog) (*catalog, error) { return c.merged(remote) })
 }
 
+// admitCatalog merges the catalog of another device, unless this one could not
+// have its files: once merged, nothing else would work until it could.
+func (f *files) admitCatalog(remote *catalog) error {
+	return f.transact(func(c *catalog) (*catalog, error) {
+		next, err := c.merged(remote)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := next.resolve()
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if !e.deleted() {
+				if _, err := safeJoin(f.root, e.path); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return next, nil
+	})
+}
+
 func (f *files) registerGenerated(path string) error {
 	if !f.hasCatalog() {
 		return nil
@@ -257,6 +296,7 @@ func (f *files) place(id, path string) error {
 // prepare gives every note and folder an identity, before a structural change
 // or an exchange with another device.
 func (f *files) prepare(device string) error {
+	f.lookAtAll()
 	paths, err := f.placed()
 	if err != nil {
 		return err
@@ -283,10 +323,11 @@ func (f *files) prepare(device string) error {
 			}
 		}
 	}
-	if err := f.savePlaced(paths); err != nil {
-		return err
-	}
-	return f.bindLinks()
+	return inOrder(
+		func() error { return f.savePlaced(paths) },
+		func() error { return f.bindReferences(entries, paths) },
+		f.bindLinks,
+	)
 }
 
 func (f *files) exists(path string) bool {

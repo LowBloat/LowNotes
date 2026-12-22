@@ -12,6 +12,23 @@ const config = {
     adapter: adapter({
       fallback: "index.html",
     }),
+    // In the page itself, with the hash of its inline script. Wails sets none.
+    csp: {
+      mode: "hash",
+      directives: {
+        "default-src": ["self"],
+        "script-src": ["self"],
+        "style-src": ["self", "unsafe-inline"],
+        "img-src": ["self", "data:", "blob:", "https:"],
+        "font-src": ["self", "data:"],
+        "connect-src": ["self"],
+        "media-src": ["self"],
+        "object-src": ["none"],
+        "frame-src": ["none"],
+        "base-uri": ["self"],
+        "form-action": ["none"],
+      },
+    },
     // v6 experiment: the interface keeps its @tauri-apps imports; these
     // modules implement them on the Wails v3 runtime (Go backend).
     alias: {

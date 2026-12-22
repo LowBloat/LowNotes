@@ -141,7 +141,12 @@ func (s *Service) syncWith(id string, l *link) {
 	}
 	s.mu.Unlock()
 	s.emit("p2p:syncing", Event{Type: "Syncing", Peer: name})
-	changed, copied, err := s.dialSync(l.ctx, id)
+	var changed int
+	var copied bool
+	err := safely(func() (err error) {
+		changed, copied, err = s.dialSync(l.ctx, id)
+		return err
+	})
 	if l.ctx.Err() != nil {
 		return
 	}

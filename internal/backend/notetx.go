@@ -44,6 +44,7 @@ func parseNoteIntent(data []byte, file string) (noteIntent, error) {
 }
 
 func (f *files) commitNote(path, content string, state []byte) error {
+	delete(f.looked, path)
 	target, err := safeJoin(f.root, path)
 	if err != nil {
 		return err

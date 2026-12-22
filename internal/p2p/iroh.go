@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/netip"
 	"time"
@@ -13,14 +14,19 @@ import (
 	"github.com/tmc/go-iroh/relay"
 )
 
-// How often the interface list is compared, so Wi-Fi, VPN and cable changes
-// reach the ticket and NAT traversal.
-const localAddrInterval = 15 * time.Second
+const (
+	// How often the interface list is compared, so Wi-Fi, VPN and cable changes
+	// reach the ticket and NAT traversal.
+	localAddrInterval = 5 * time.Second
+	// A comparison this late means that the computer was asleep.
+	sleepGap = 30 * time.Second
+)
 
 type irohTransport struct {
 	endpoint  *iroh.Endpoint
 	publisher *iroh.PkarrPublisher
 	stop      context.CancelFunc
+	network   chan struct{} // connections may be dead
 }
 
 // BindIroh starts an endpoint on the public iroh relays and discovery service,
@@ -51,17 +57,30 @@ func BindIroh(ctx context.Context, secret [32]byte, alpns ...string) (Transport,
 		return nil, err
 	}
 	background, stop := context.WithCancel(context.Background())
-	t := &irohTransport{endpoint: endpoint, publisher: publisher, stop: stop}
-	advertised := t.advertiseLocal(nil)
+	t := &irohTransport{endpoint: endpoint, publisher: publisher, stop: stop, network: make(chan struct{}, 1)}
+	advertised, _ := t.advertiseLocal(nil)
 	go func() {
 		ticker := time.NewTicker(localAddrInterval)
 		defer ticker.Stop()
+		last := time.Now()
 		for {
 			select {
 			case <-background.Done():
 				return
 			case <-ticker.C:
-				advertised = t.advertiseLocal(advertised)
+			}
+			var changed bool
+			advertised, changed = t.advertiseLocal(advertised)
+			now := time.Now()
+			slept := wasAsleep(last, now)
+			last = now
+			if changed || slept {
+				slog.Info("p2p: the network may have changed", "addresses", changed, "slept", slept)
+				t.endpoint.NetworkChange()
+				select {
+				case t.network <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()
@@ -89,13 +108,12 @@ func BindLoopback(ctx context.Context, secret [32]byte, alpns ...string) (Transp
 
 // advertiseLocal offers the addresses of this machine's interfaces, so devices
 // on one network connect without a relay. It returns the set now advertised.
-func (t *irohTransport) advertiseLocal(previous map[netip.AddrPort]bool) map[netip.AddrPort]bool {
+func (t *irohTransport) advertiseLocal(previous map[netip.AddrPort]bool) (current map[netip.AddrPort]bool, changed bool) {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return previous
+		return previous, false
 	}
-	current := localCandidates(addrs, t.endpoint.LocalAddr().Port())
-	changed := false
+	current = localCandidates(addrs, t.endpoint.LocalAddr().Port())
 	for addr := range current {
 		if !previous[addr] {
 			t.endpoint.AddExternalAddr(addr)
@@ -108,10 +126,21 @@ func (t *irohTransport) advertiseLocal(previous map[netip.AddrPort]bool) map[net
 			changed = true
 		}
 	}
-	if changed && previous != nil {
-		t.endpoint.NetworkChange()
+	return current, changed
+}
+
+// wasAsleep compares wall clocks: the other one may stop during sleep.
+func wasAsleep(last, now time.Time) bool { return now.Round(0).Sub(last.Round(0)) > sleepGap }
+
+func (t *irohTransport) WatchNetwork(ctx context.Context, changed func()) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.network:
+			changed()
+		}
 	}
-	return current
 }
 
 func localCandidates(addrs []net.Addr, port uint16) map[netip.AddrPort]bool {

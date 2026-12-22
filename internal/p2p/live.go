@@ -102,6 +102,9 @@ type link struct {
 
 	repeated int // rounds in a row that asked for another
 
+	redial bool               // the open connection may be dead
+	abort  context.CancelFunc // ends the dial in progress, if any
+
 	wake chan struct{}
 	ctx  context.Context
 	stop context.CancelFunc
@@ -175,6 +178,18 @@ func (s *Service) BroadcastPresence(path string, update []byte) {
 // SyncNow synchronizes with every paired device, even one that was away.
 func (s *Service) SyncNow() { s.eachLink((*link).request) }
 
+// reconnect starts over with every device, however long it was away: what
+// failed on the previous network says nothing about this one.
+func (s *Service) reconnect() {
+	s.eachLink(func(l *link) {
+		l.failures, l.redial = 0, true
+		l.lost()
+		if l.abort != nil {
+			l.abort()
+		}
+	})
+}
+
 func (s *Service) eachLink(change func(l *link)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -203,12 +218,21 @@ func (s *Service) serveLink(id string, l *link) {
 		s.mu.Lock()
 		wait := time.Until(l.due)
 		syncing := l.requested || wait <= 0
+		redial := l.redial
+		l.redial = false
 		s.mu.Unlock()
+		if redial {
+			conn.drop("network changed")
+		}
 		if syncing {
 			s.syncWith(id, l)
 			continue
 		}
-		sent, err := s.sendNext(id, l, conn)
+		var sent bool
+		err := safely(func() (err error) {
+			sent, err = s.sendNext(id, l, conn)
+			return err
+		})
 		if err != nil && l.ctx.Err() == nil {
 			slog.Debug("p2p: live message not delivered", "error", err)
 			conn.drop("live")
@@ -289,7 +313,9 @@ func (s *Service) dialPeer(ctx context.Context, id string) (Conn, error) {
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
+	s.withLink(id, func(l *link) { l.abort = cancel })
 	conn, err := transport.Dial(dialCtx, ticket, alpnSync)
+	s.withLink(id, func(l *link) { l.abort = nil })
 	if err != nil {
 		return nil, fmt.Errorf("the device did not answer: %w", err)
 	}

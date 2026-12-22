@@ -584,6 +584,38 @@ func TestNoteOfADeletedFolderMovesWithTheFolder(t *testing.T) {
 	}
 }
 
+func TestNotesOutliveTheFolderTheyLeft(t *testing.T) {
+	t.Parallel()
+	a := newReplica(t, "a")
+	a.create("f/n.md", "text")
+	a.create("f/sub/m.md", "more")
+	a.write("f/picture.png", "png")
+	a.do(func(f *files) error { return f.prepare("a") })
+	entries := must(a.vault.files.entries())
+	old, note, sub := findPath(entries, "f").id, findPath(entries, "f/n.md").id, findPath(entries, "f/sub").id
+
+	// Another device deletes the folder and gives its notes one with the same
+	// name: every path stays as it was.
+	remote := must(a.vault.files.catalog()).clone()
+	folder := hashHex([]byte("another folder"))
+	for _, ch := range []change{
+		{Kind: changeCreate, ID: folder, Entry: &entry{IsDir: true, Location: location{Name: "f"}}},
+		{Kind: changeMove, ID: note, Location: &location{optional(folder), "n.md"}},
+		{Kind: changeMove, ID: sub, Location: &location{optional(folder), "sub"}},
+		{Kind: changeDelete, ID: old, Observed: map[string]optional{old: ""}},
+	} {
+		must(remote.push("b", ch))
+	}
+	a.do(func(f *files) error { _, err := f.receiveCatalog(remote, "a"); return err })
+	want := map[string]string{"f/": "", "f/n.md": "text", "f/sub/": "", "f/sub/m.md": "more"}
+	if got := a.tree(); !maps.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	if e := findPath(must(a.vault.files.entries()), "f/n.md"); e == nil || e.id != note {
+		t.Fatal("the note has another identity")
+	}
+}
+
 func TestDevicesConvergeWhateverHappens(t *testing.T) {
 	t.Parallel()
 	first, runs := 0, 12

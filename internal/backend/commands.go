@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,13 +91,16 @@ func (a *App) Invoke(name string, raw json.RawMessage) (any, error) {
 }
 
 // open returns the one object that may touch a vault's files.
-func (a *App) open(root string) *openVault {
+func (a *App) open(root, id string) *openVault {
 	a.vaultsMu.Lock()
 	defer a.vaultsMu.Unlock()
 	root = filepath.Clean(root)
 	if a.vaults[root] == nil {
-		a.vaults[root] = newOpenVault(root)
+		v := newOpenVault(root)
+		v.files.rewrote = func(path string, state []byte) { a.emitCrdt(v.id.Load().(string), path, state) }
+		a.vaults[root] = v
 	}
+	a.vaults[root].id.Store(id)
 	return a.vaults[root]
 }
 
@@ -117,7 +121,7 @@ func (a *App) active() (activeVault, error) {
 	if secret, err := p2p.DecodeSecretKey(vault.SecretKey); err == nil {
 		device = p2p.EndpointID(secret)
 	}
-	return activeVault{a.open(vault.Path), vault.ID, device}, nil
+	return activeVault{a.open(vault.Path, vault.ID), vault.ID, device}, nil
 }
 
 // inVault adapts a command that changes or reads the active vault.
@@ -170,7 +174,7 @@ func (a *App) initialState() (any, error) {
 	items := []VaultItem{}
 	if active != nil {
 		var err error
-		if items, err = a.open(active.Path).items(); err != nil {
+		if items, err = a.open(active.Path, active.ID).items(); err != nil {
 			return nil, err
 		}
 	}
@@ -207,8 +211,22 @@ func setting[T any](apply func(s *AppSettings, v T)) handler {
 	}
 }
 
-func openInFileManager(args ...string) error {
-	return exec.Command("explorer", args...).Start()
+// showInFileManager opens a folder, or the folder of a file with it selected
+// where the system can.
+func showInFileManager(system, path string, isFile bool) *exec.Cmd {
+	switch {
+	case system == "windows" && isFile:
+		return exec.Command("explorer", "/select,", path)
+	case system == "windows":
+		return exec.Command("explorer", path)
+	case system == "darwin" && isFile:
+		return exec.Command("open", "-R", path)
+	case system == "darwin":
+		return exec.Command("open", path)
+	case isFile:
+		path = filepath.Dir(path)
+	}
+	return exec.Command("xdg-open", path)
 }
 
 func (a *App) emitCrdt(vaultID, path string, state []byte) {
@@ -254,15 +272,17 @@ func init() {
 				return nil, cmdError("errors.vaultNotFound")
 			}
 			if args.Path == "" {
-				return nil, openInFileManager(root)
+				return nil, showInFileManager(runtime.GOOS, root, false).Start()
 			}
 			target, err := safeJoin(root, args.Path)
 			if err != nil {
 				return nil, err
 			}
-			return nil, openInFileManager("/select,", target)
+			return nil, showInFileManager(runtime.GOOS, target, true).Start()
 		}),
-		"open_log_folder": cmd(func(a *App, _ struct{}) (any, error) { return nil, openInFileManager(ConfigDir()) }),
+		"open_log_folder": cmd(func(a *App, _ struct{}) (any, error) {
+			return nil, showInFileManager(runtime.GOOS, ConfigDir(), false).Start()
+		}),
 
 		// Bench harness.
 		"bench_config": cmd(func(a *App, _ struct{}) (any, error) {

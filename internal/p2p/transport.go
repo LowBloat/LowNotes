@@ -18,6 +18,9 @@ type Transport interface {
 	Ticket() string
 	// WatchTicket reports address changes until ctx ends.
 	WatchTicket(ctx context.Context, changed func())
+	// WatchNetwork reports, until ctx ends, that connections may be dead: this
+	// computer changed networks or was asleep.
+	WatchNetwork(ctx context.Context, changed func())
 	Dial(ctx context.Context, ticket, alpn string) (Conn, error)
 	// Accept returns the next attempt; Handshake completes it, so a slow or
 	// hostile peer never holds up the others.

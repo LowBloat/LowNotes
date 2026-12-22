@@ -62,7 +62,7 @@ func (a *App) restartNetwork() {
 		Token: vault.PairingToken,
 		Peers: vault.Peers,
 		Store: a,
-		Vault: &syncedVault{app: a, vault: a.open(vault.Path), vaultID: vault.ID, device: p2p.EndpointID(secret)},
+		Vault: &syncedVault{app: a, vault: a.open(vault.Path, vault.ID), vaultID: vault.ID, device: p2p.EndpointID(secret)},
 		Emit:  a.host.Emit,
 		Bind:  a.bind,
 	}))

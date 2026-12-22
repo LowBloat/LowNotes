@@ -282,6 +282,41 @@ func TestEditsWaitForAnAbsentDevice(t *testing.T) {
 	}
 }
 
+func TestNetworkChangeReconnectsAtOnce(t *testing.T) {
+	a, b := pairedDevices(t, map[string]string{"n.md": "1"}, map[string]string{"n.md": "1"})
+	eventually(t, "both synchronized", func() bool { return a.synced(b) && b.synced(a) })
+	b.Stop()
+	back := startDevice(t, b.options.Identity, b.notes)
+	back.SetPeers([]Peer{a.invite(t).Peer})
+	defer func(before time.Duration) { dialTimeout = before }(dialTimeout)
+	dialTimeout = time.Minute
+	a.SyncNow() // dials where the device no longer is
+	eventually(t, "the dial", func() bool {
+		a.Service.mu.Lock()
+		defer a.Service.mu.Unlock()
+		l := a.links[b.PairInfo().EndpointID]
+		l.failures, l.due = 9, time.Now().Add(time.Hour)
+		return l.abort != nil
+	})
+	time.Sleep(50 * time.Millisecond)
+	a.SetPeers([]Peer{back.invite(t).Peer})
+	start := time.Now()
+	a.reconnect()
+	eventually(t, "synchronized again", func() bool { return a.synced(back) })
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("took %v", elapsed)
+	}
+}
+
+func TestSleepIsNoticed(t *testing.T) {
+	last := time.Now()
+	for gap, want := range map[time.Duration]bool{localAddrInterval: false, 20 * time.Second: false, time.Minute: true, 9 * time.Hour: true, -time.Hour: false} {
+		if wasAsleep(last, last.Add(gap)) != want {
+			t.Errorf("%v", gap)
+		}
+	}
+}
+
 // scripted is a paired device that sends whatever a test tells it to.
 func scripted(t *testing.T, target *device) Transport {
 	t.Helper()

@@ -7,6 +7,7 @@ require (
 	github.com/reearth/ygo v1.65.0
 	github.com/tmc/go-iroh v0.7.0
 	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/yuin/goldmark v1.7.17
 	github.com/zalando/go-keyring v0.2.9
 	lukechampine.com/blake3 v1.5.3
 )

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -125,6 +126,7 @@ func (s *Service) run() {
 	s.mu.Unlock()
 	s.publishPairCode()
 	s.running.Go(func() { transport.WatchTicket(s.ctx, s.publishPairCode) })
+	s.running.Go(func() { transport.WatchNetwork(s.ctx, s.reconnect) })
 
 	var connections sync.WaitGroup
 	defer connections.Wait() // before the transport closes
@@ -140,7 +142,7 @@ func (s *Service) run() {
 			return
 		}
 		connections.Go(func() {
-			if err := s.serve(attempt); err != nil && s.ctx.Err() == nil {
+			if err := safely(func() error { return s.serve(attempt) }); err != nil && s.ctx.Err() == nil {
 				slog.Debug("p2p: incoming connection ended", "error", err)
 			}
 		})
@@ -279,6 +281,17 @@ func (s *Service) dialPair(transport Transport, invite Invite) error {
 	conn.Close(0, "paired")
 	s.addPeer(peer)
 	return nil
+}
+
+// safely turns a panic into an error: nothing a device sends may end the app.
+func safely(run func() error) (err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			slog.Error("p2p: internal error", "panic", cause, "stack", string(debug.Stack()))
+			err = errors.New("internal error")
+		}
+	}()
+	return run()
 }
 
 func (s *Service) serve(attempt Attempt) error {

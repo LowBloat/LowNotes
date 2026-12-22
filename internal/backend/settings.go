@@ -4,8 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"lownotes/internal/p2p"
 )
@@ -100,6 +103,9 @@ type AppSettings struct {
 	// Slots whose saved secret could not be read; their references are kept.
 	unavailable map[string]bool
 	file        string // where these settings were loaded from
+	// The saved settings could not be read: these are the defaults, and must
+	// not replace them.
+	unread error
 }
 
 func defaultAi() AiSettings {
@@ -167,18 +173,18 @@ func settingsFile() string { return filepath.Join(ConfigDir(), "settings.json") 
 func loadSettings() AppSettings {
 	settings := defaultSettings()
 	settings.file = settingsFile()
-	var data []byte
-	err := retry(func() (err error) { data, err = os.ReadFile(settings.file); return err })
+	data, err := readValidated(settings.file, validSettings)
 	if err != nil {
+		slog.Error("settings: the saved ones cannot be read", "error", err)
+		reportRecovery(settings.file, false)
+		settings.unread = err
+		return settings
+	}
+	if data == nil {
 		return settings
 	}
 	// Unmarshal over the defaults: missing fields keep the Rust defaults.
-	if json.Unmarshal(data, &settings) != nil {
-		file := settings.file
-		settings = defaultSettings()
-		settings.file = file
-		return settings
-	}
+	_ = json.Unmarshal(data, &settings)
 	if settings.CredentialRefs == nil {
 		settings.CredentialRefs = map[string]string{}
 	}
@@ -192,10 +198,31 @@ func loadSettings() AppSettings {
 	return settings
 }
 
+func validSettings(data []byte) bool {
+	var settings *AppSettings
+	return json.Unmarshal(data, &settings) == nil && settings != nil
+}
+
+// secretsNamedIn lists the references in a settings file, if it is readable.
+func secretsNamedIn(path string) (refs map[string]string, plaintext bool) {
+	var settings AppSettings
+	if data, err := readFile(path); err != nil || json.Unmarshal(data, &settings) != nil {
+		return nil, false
+	}
+	return settings.CredentialRefs, settings.CredentialStorageVersion == 0
+}
+
 // save moves new secrets to the credential store, then writes the settings
-// with references in their place.
+// with references in their place. The previous settings stay as a backup.
 func (s *AppSettings) save() error {
-	public, stale, err := s.storeSecrets()
+	if s.unread != nil {
+		return s.unread
+	}
+	if _, err := readValidated(s.file, validSettings); err != nil {
+		return err
+	}
+	replaced, _ := secretsNamedIn(backupPath(s.file))
+	public, err := s.storeSecrets()
 	if err != nil {
 		return err
 	}
@@ -203,14 +230,25 @@ func (s *AppSettings) save() error {
 	if err != nil {
 		return err
 	}
-	if err := writeAtomic(s.file, data); err != nil {
+	if err := writeValidated(s.file, data, validSettings); err != nil {
 		return err
 	}
 	s.CredentialRefs = public.CredentialRefs
 	s.CredentialStorageVersion = public.CredentialStorageVersion
-	// Only once nothing names them.
-	for _, reference := range stale {
-		_ = credentials.Delete(reference)
+	backup, plaintext := secretsNamedIn(backupPath(s.file))
+	if plaintext {
+		// Old settings with the secrets in them, now in the credential store.
+		if err := writeAtomic(backupPath(s.file), data); err != nil {
+			slog.Error("settings: the backup still has secrets", "error", err)
+		}
+		backup = public.CredentialRefs
+	}
+	// Only once neither the settings nor their backup name them.
+	kept := slices.AppendSeq(slices.Collect(maps.Values(public.CredentialRefs)), maps.Values(backup))
+	for _, reference := range replaced {
+		if !slices.Contains(kept, reference) {
+			_ = credentials.Delete(reference)
+		}
 	}
 	return nil
 }

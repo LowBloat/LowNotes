@@ -118,9 +118,9 @@ func (s *AppSettings) hydrate() {
 	}
 }
 
-// storeSecrets returns a copy that is safe to write, and the references it no
-// longer uses. s is unchanged, so a failure loses nothing.
-func (s *AppSettings) storeSecrets() (public AppSettings, stale []string, err error) {
+// storeSecrets returns a copy that is safe to write. s is unchanged, so a
+// failure loses nothing.
+func (s *AppSettings) storeSecrets() (public AppSettings, err error) {
 	public = s.clone()
 	refs := map[string]string{}
 	var created []string
@@ -146,15 +146,10 @@ func (s *AppSettings) storeSecrets() (public AppSettings, stale []string, err er
 			for _, reference := range created {
 				_ = credentials.Delete(reference)
 			}
-			return AppSettings{}, nil, errCredentials
+			return AppSettings{}, errCredentials
 		}
 		refs[slot] = reference
 		*value = ""
-	}
-	for slot, reference := range s.CredentialRefs {
-		if refs[slot] != reference {
-			stale = append(stale, reference)
-		}
 	}
 	public.CredentialRefs = refs
 	public.CredentialStorageVersion = 1
@@ -162,7 +157,7 @@ func (s *AppSettings) storeSecrets() (public AppSettings, stale []string, err er
 	for i := range public.Vaults {
 		public.Vaults[i].CredentialsLocked = false
 	}
-	return public, stale, nil
+	return public, nil
 }
 
 // clone copies the settings deeply, secrets included.
@@ -175,7 +170,7 @@ func (s *AppSettings) clone() AppSettings {
 	if err != nil {
 		panic(err) // plain data: cannot fail
 	}
-	copied.unavailable, copied.file = s.unavailable, s.file
+	copied.unavailable, copied.file, copied.unread = s.unavailable, s.file, s.unread
 	return copied
 }
 
