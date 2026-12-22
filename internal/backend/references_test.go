@@ -105,6 +105,35 @@ func TestLinksFollowRenames(t *testing.T) {
 	}
 }
 
+func TestLinksKeepTheirAccents(t *testing.T) {
+	root := t.TempDir()
+	must0(t, os.MkdirAll(filepath.Join(root, "Decisões"), 0o755))
+	must0(t, os.WriteFile(filepath.Join(root, "Decisões", "Preço.md"), []byte("# x\n"), 0o644))
+	note := "[[Decisões/Preço|a]] [[Decis%C3%B5es/Pre%C3%A7o#seção]] [b](Decisões/Preço.md) [c](Decis%C3%B5es/Pre%C3%A7o.md)\n"
+	must0(t, os.WriteFile(filepath.Join(root, "note.md"), []byte(note), 0o644))
+	f := &newOpenVault(root).files
+	settled := func() {
+		t.Helper()
+		must0(t, f.prepare("local"))
+		_, err := f.materialize("local")
+		must0(t, err)
+	}
+	settled()
+	settled()
+	if got := f.read(t, "note.md"); got != note {
+		t.Errorf("nothing moved: %s", got)
+	}
+	must0(t, f.renameItem("Decisões/Preço.md", "Decisões/Preço 100%.md", "local"))
+	settled()
+	want := "[[Decisões/Preço 100%25|a]] [[Decisões/Preço 100%25#seção]] [b](Decis%C3%B5es/Pre%C3%A7o%20100%25.md) [c](Decis%C3%B5es/Pre%C3%A7o%20100%25.md)\n"
+	if got := f.read(t, "note.md"); got != want {
+		t.Errorf("%s", got)
+	}
+	if links := f.linksOf("note.md"); links.follows == nil {
+		t.Error("looked at again in every change")
+	}
+}
+
 func TestPicturesFollowTheirFolder(t *testing.T) {
 	root := t.TempDir()
 	must0(t, os.MkdirAll(filepath.Join(root, "notes"), 0o755))

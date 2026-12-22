@@ -211,10 +211,11 @@ func percentDecode(text string) (string, bool) {
 	return string(out), utf8.Valid(out)
 }
 
-func percentEncode(text, reserved string) string {
+// percentEncode leaves letters of other alphabets as they are when plain.
+func percentEncode(text, reserved string, plain bool) string {
 	var out strings.Builder
 	for i := range len(text) {
-		if c := text[i]; c < 0x20 || c >= 0x7f || strings.IndexByte(reserved, c) >= 0 {
+		if c := text[i]; c < 0x20 || c == 0x7f || c > 0x7f && !plain || strings.IndexByte(reserved, c) >= 0 {
 			fmt.Fprintf(&out, "%%%02X", c)
 		} else {
 			out.WriteByte(c)
@@ -242,7 +243,12 @@ func withoutExtension(name string) string {
 }
 
 // render writes the destination for these places of the two notes.
-func (b *binding) render(source, target string) string {
+func (b *binding) render(source, target string) string { return b.renderAs(source, target, true) }
+
+// renderV05 is how v0.5 writes it: "[[Prefer%C3%AAncias/x]]".
+func (b *binding) renderV05(source, target string) string { return b.renderAs(source, target, false) }
+
+func (b *binding) renderAs(source, target string, plain bool) string {
 	if b.Asset != nil {
 		target = strings.TrimPrefix(target+"/"+*b.Asset, "/")
 	}
@@ -250,14 +256,23 @@ func (b *binding) render(source, target string) string {
 		if !b.Extension {
 			target = withoutExtension(target)
 		}
-		return percentEncode(target, "%#?[]|") + b.Suffix
+		return percentEncode(target, "%#?[]|", plain) + b.Suffix
 	}
 	if b.Root {
 		target = "/" + target
 	} else {
 		target = relativeTo(source, target)
 	}
-	return percentEncode(target, ` %#?\"'()<>[]|`) + b.Suffix
+	return percentEncode(target, ` %#?\"'()<>[]|`, false) + b.Suffix
+}
+
+// sameDestination tells whether two spellings are the same path and section. A
+// link that already leads there keeps the text that the user or v0.5 gave it:
+// writing it again would make devices of both versions correct each other.
+func sameDestination(a, b string) bool {
+	path, suffix, ok := splitDestination(a)
+	other, end, valid := splitDestination(b)
+	return a == b || ok && valid && path == other && suffix == end
 }
 
 // spellings has every destination that is still the same link.
@@ -273,7 +288,7 @@ func (b *binding) spellings(key string, entries map[string]*resolvedEntry, writt
 	}
 	for _, from := range append(sortedKeys(source.aliases), source.path) {
 		for _, to := range targets {
-			allowed = append(allowed, b.render(from, to))
+			allowed = append(allowed, b.render(from, to), b.renderV05(from, to))
 		}
 	}
 	return allowed
@@ -489,8 +504,17 @@ func followRenames(doc *crdt.Doc, source string, entries map[string]*resolvedEnt
 			continue
 		}
 		raw, replacement := content[start:end], b.render(from.path, path)
-		if raw == replacement || !recognized(raw, append(b.spellings(key, entries, destinationsWritten(doc)), replacement)) {
+		if sameDestination(raw, replacement) {
 			continue
+		}
+		spellings := b.spellings(key, entries, destinationsWritten(doc))
+		if !recognized(raw, spellings) {
+			continue
+		}
+		if !slices.Contains(spellings, raw) {
+			// Devices wrote it at the same time. They have to agree on the result,
+			// also with v0.5, or they would do it again and again.
+			replacement = b.renderV05(from.path, path)
 		}
 		// The author comes from the characters replaced, not from the whole text:
 		// an edit elsewhere does not make it another change.
@@ -545,7 +569,7 @@ func (k *noteLinks) settle(doc *crdt.Doc, id string, place func(id string) strin
 	content := textOf(doc)
 	for _, b := range bindingsOf(doc) {
 		start, end, ok := b.span(doc, content)
-		if follows[b.Target] = place(b.Target); ok && content[start:end] != b.render(place(id), follows[b.Target]) {
+		if follows[b.Target] = place(b.Target); ok && !sameDestination(content[start:end], b.render(place(id), follows[b.Target])) {
 			return
 		}
 	}
