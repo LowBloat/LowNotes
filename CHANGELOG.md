@@ -6,6 +6,9 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 
 ## [Unreleased]
 
+### Fixed
+- **A new note no longer disappears when another device deletes the folder its own folder came from.** If one device moved a folder out of another one and created a note in it while a second device, not yet synced, deleted the outer folder, the next sync took the new note out of the vault on every device, and the trash did not list it. The moved folder now comes back with the new note; what the deletion had already seen stays deleted and can be restored from the trash. A note lost this way returns at the next sync if its folder is still in the trash of the device that created it.
+
 ## [0.5.4] - 2026-11-27
 
 ### Changed

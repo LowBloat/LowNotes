@@ -3536,6 +3536,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn three_real_devices_keep_a_new_note_in_a_folder_that_left_a_deleted_one() {
+        let roots = [(); 3].map(|_| tempfile::tempdir().unwrap());
+        let endpoints = [
+            bind_endpoint().await,
+            bind_endpoint().await,
+            bind_endpoint().await,
+        ];
+        let manager = CrdtManager::new();
+        for (index, root) in roots.iter().enumerate() {
+            fs::create_dir_all(root.path().join("y/C")).unwrap();
+            fs::write(root.path().join("y/C/old.md"), "old\n").unwrap();
+            crate::catalog_sync::prepare(root.path(), &manager, &format!("device-{index}"))
+                .unwrap();
+        }
+        crate::structural::rename(roots[0].path(), "y/C", "C", &manager, "device-0").unwrap();
+        crate::creation::create(
+            roots[0].path(),
+            "C/new.md",
+            Some("made meanwhile\n"),
+            &manager,
+            "device-0",
+        )
+        .unwrap();
+        crate::catalog_sync::delete(roots[1].path(), "y", &manager, "device-1").unwrap();
+        for (dialer, server) in [(1, 0), (2, 1), (0, 2)] {
+            sync_test_pair(
+                &endpoints[dialer],
+                roots[dialer].path(),
+                &endpoints[server],
+                roots[server].path(),
+            )
+            .await;
+        }
+        for (index, root) in roots.iter().enumerate() {
+            let files: Vec<_> = vault::list_vault_items(root.path())
+                .unwrap()
+                .into_iter()
+                .filter(|entry| !entry.is_dir)
+                .map(|entry| entry.path)
+                .collect();
+            assert_eq!(files, ["C/new.md"], "device {index}");
+            assert_eq!(
+                vault::read_note(root.path(), "C/new.md").unwrap(),
+                "made meanwhile\n"
+            );
+        }
+        for endpoint in endpoints {
+            endpoint.close().await;
+        }
+    }
+
+    #[tokio::test]
     async fn three_real_devices_apply_offline_deletions_before_files_and_keep_concurrent_edits() {
         let roots = [
             tempfile::tempdir().unwrap(),

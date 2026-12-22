@@ -643,6 +643,32 @@ impl Catalog {
         }
         Ok(resolved)
     }
+
+    /// Deleted folders that still hold a live entry, with the locations they
+    /// resolve to. A deletion covers what it observed and what is still inside
+    /// its target, so a folder that a concurrent move took out of the target
+    /// stays deleted, but an entry created in it meanwhile does not.
+    pub fn deleted_folders_in_use(&self) -> anyhow::Result<BTreeMap<String, Location>> {
+        let resolved = self.resolve()?;
+        let locations = resolved
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.location.clone()))
+            .collect();
+        // Use the parents that make up the paths: with folders moved into each
+        // other, the recorded ones would undo every deletion in the cycle.
+        let (_, _, effective) = resolve_paths(&self.entries()?, &locations, &BTreeSet::new())?;
+        let mut folders = BTreeMap::new();
+        for (id, _) in resolved.iter().filter(|(_, entry)| !entry.deleted()) {
+            let mut parent = effective[id].parent.as_ref();
+            while let Some(id) = parent {
+                if resolved[id].deleted() {
+                    folders.insert(id.clone(), locations[id].clone());
+                }
+                parent = effective[id].parent.as_ref();
+            }
+        }
+        Ok(folders)
+    }
 }
 
 fn validate_parent(entries: &BTreeMap<String, Entry>, location: &Location) -> anyhow::Result<()> {
@@ -1064,6 +1090,24 @@ mod tests {
         assert!(state.values().any(|entry| entry.path_conflict));
         assert!(state[&note_a].path.ends_with("/a.md"));
         assert!(state[&note_b].path.ends_with("/b.md"));
+        // The smallest identity is the one placed at the root. Deleting the
+        // folder inside it must not count as deleting the parent of a live one.
+        let inner = a.clone().max(b.clone());
+        let inner_note = if inner == a { note_a } else { note_b };
+        let mut deleted = combined.clone();
+        deleted
+            .push(
+                "left",
+                Change::Delete {
+                    id: inner.clone(),
+                    observed: BTreeMap::from([(inner.clone(), None), (inner_note, None)]),
+                },
+            )
+            .unwrap();
+        let state = deleted.resolve().unwrap();
+        assert!(state[&inner].deleted());
+        assert!(!state[&a.min(b)].deleted());
+        assert!(deleted.deleted_folders_in_use().unwrap().is_empty());
         let mut collision = Catalog::default();
         let id_a = collision.seed_path("a.md", false).unwrap();
         let id_b = collision.seed_path("b.md", false).unwrap();

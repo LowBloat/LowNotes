@@ -55,6 +55,7 @@ sequenceDiagram
     S->>D: Done
 ```
 
+- A deletion covers the entries it observed and those still inside its target. If a folder was moved out of the target concurrently, a note created in it stays live while the folder is deleted. The device that merges such a history appends a `restore` operation for the folder, in the same catalog write, so its reply can hold operations that neither side had sent.
 - Markdown is compared by hash and modification time; CRDT state and sync metadata by hash.
 - `IdentifiedPut` carries the stable note identity, so content follows a note through moves and cannot recreate a deleted note at a reused filename.
 - Divergent offline edits are both preserved: one stays in the note, the other becomes `name (conflict <hash>).md`.

@@ -805,6 +805,12 @@ fn materialize(
 ) -> anyhow::Result<usize> {
     let planned = catalog::transact(root, |current| {
         *current = current.merged(remote)?;
+        // A live entry in a deleted folder would leave the vault with it.
+        // Restore the folder as an operation, which older peers understand too.
+        let locations = current.deleted_folders_in_use()?;
+        if !locations.is_empty() {
+            current.push(device, Change::Restore { locations })?;
+        }
         Ok(current.clone())
     })?;
     hook(5)?;
@@ -1687,6 +1693,213 @@ mod tests {
             "external recreation"
         );
         assert!(has_restorable(root.path()).unwrap());
+    }
+    /// `a` renamed `y/C` to `C` and created a note in it while `b` deleted `y`.
+    /// `c` still has the original vault.
+    fn renamed_folder_and_deleted_parent(note: &str) -> [tempfile::TempDir; 3] {
+        let roots = [(); 3].map(|_| tempfile::tempdir().unwrap());
+        let manager = CrdtManager::new();
+        for (root, device) in roots.iter().zip(["a", "b", "c"]) {
+            fs::create_dir_all(root.path().join("y/C")).unwrap();
+            fs::write(root.path().join("y/C/old.md"), "old").unwrap();
+            prepare(root.path(), &manager, device).unwrap();
+        }
+        let [a, b, _] = &roots;
+        structural::rename(a.path(), "y/C", "C", &manager, "a").unwrap();
+        crate::creation::create(a.path(), note, Some("made meanwhile"), &manager, "a").unwrap();
+        delete(b.path(), "y", &manager, "b").unwrap();
+        roots
+    }
+    fn paths(root: &Path, deleted: bool) -> Vec<String> {
+        let resolved = catalog::load(root).unwrap().resolve().unwrap();
+        let mut paths: Vec<_> = resolved
+            .into_values()
+            .filter(|entry| entry.deleted() == deleted)
+            .map(|entry| entry.path)
+            .collect();
+        paths.sort();
+        paths
+    }
+    fn restorations(root: &Path) -> usize {
+        catalog::load(root)
+            .unwrap()
+            .operations
+            .values()
+            .filter(|operation| matches!(operation.change, Change::Restore { .. }))
+            .count()
+    }
+    #[test]
+    fn a_new_note_survives_the_deletion_of_the_folder_its_own_folder_left() {
+        for (note, live) in [
+            ("C/new.md", vec!["C", "C/new.md"]),
+            ("C/sub/new.md", vec!["C", "C/sub", "C/sub/new.md"]),
+        ] {
+            for order in ["a first", "b first", "both at once"] {
+                let roots = renamed_folder_and_deleted_parent(note);
+                let [a, b, c] = roots.each_ref().map(|root| root.path());
+                let manager = CrdtManager::new();
+                let exchange = |target: &Path, source: &Path, device: &str| {
+                    let remote = catalog::load(source).unwrap();
+                    merge(target, &manager, &remote, device).unwrap();
+                };
+                match order {
+                    "a first" => exchange(a, b, "a"),
+                    "b first" => exchange(b, a, "b"),
+                    _ => {
+                        let before = catalog::load(a).unwrap();
+                        exchange(a, b, "a");
+                        merge(b, &manager, &before, "b").unwrap();
+                    }
+                }
+                exchange(b, a, "b");
+                exchange(a, b, "a");
+                exchange(c, a, "c");
+                exchange(a, c, "a");
+                exchange(b, a, "b");
+                for root in [a, b, c] {
+                    assert_eq!(paths(root, false), live, "{order}");
+                    assert_eq!(paths(root, true), ["C/old.md", "y"], "{order}");
+                    assert!(root.join(note).parent().unwrap().is_dir(), "{order}");
+                    assert!(!root.join("C/old.md").exists(), "{order}");
+                    assert!(!root.join("y").exists(), "{order}");
+                }
+                assert_eq!(vault::read_note(a, note).unwrap(), "made meanwhile");
+                // One restoration per device that found the folder deleted, and
+                // no more once everyone has it.
+                let expected = if order == "both at once" { 2 } else { 1 };
+                assert_eq!(restorations(c), expected, "{order}");
+                assert_eq!(catalog::load(a).unwrap().operations.len(), {
+                    exchange(a, b, "a");
+                    exchange(b, c, "b");
+                    catalog::load(b).unwrap().operations.len()
+                });
+
+                // The note deleted with the old folder can still be restored.
+                for root in [a, b, c] {
+                    assert!(list_trash(root).unwrap().iter().any(|entry| {
+                        entry.path.ends_with("old.md") || (entry.is_dir && entry.items > 1)
+                    }));
+                }
+                let id = catalog::load(a)
+                    .unwrap()
+                    .resolve()
+                    .unwrap()
+                    .into_values()
+                    .find(|entry| entry.path == "C/old.md")
+                    .unwrap()
+                    .id;
+                let (record, _) = restore_source(a, &id).unwrap().unwrap();
+                assert_eq!(
+                    restore_selected(a, &record, &id, &manager, "a").unwrap(),
+                    ("C/old.md".into(), false)
+                );
+                assert_eq!(vault::read_note(a, "C/old.md").unwrap(), "old");
+
+                // A deletion that saw the note is final.
+                let before = restorations(a);
+                delete(a, "C", &manager, "a").unwrap();
+                exchange(b, a, "b");
+                exchange(c, b, "c");
+                exchange(a, c, "a");
+                for root in [a, b, c] {
+                    assert!(paths(root, false).is_empty(), "{order}");
+                    assert!(!root.join("C").exists(), "{order}");
+                    assert_eq!(restorations(root), before, "{order}");
+                }
+                assert!(list_trash(a).unwrap().iter().any(|entry| entry.path == "C"));
+            }
+        }
+    }
+    #[test]
+    fn an_interrupted_merge_keeps_a_new_note_in_a_folder_that_left_a_deleted_one() {
+        for phase in 0..=6 {
+            let roots = renamed_folder_and_deleted_parent("C/sub/new.md");
+            let [a, b, _] = roots.each_ref().map(|root| root.path());
+            let remote = catalog::load(b).unwrap();
+            assert!(
+                merge_with_hook(a, &CrdtManager::new(), &remote, "a", |step| {
+                    if step == phase {
+                        bail!("injected failure")
+                    } else {
+                        Ok(())
+                    }
+                })
+                .is_err(),
+                "phase {phase}"
+            );
+            recover_all(a, &CrdtManager::new()).unwrap();
+            assert_eq!(
+                vault::read_note(a, "C/sub/new.md").unwrap(),
+                "made meanwhile"
+            );
+            assert_eq!(paths(a, false), ["C", "C/sub", "C/sub/new.md"]);
+            assert_eq!(paths(a, true), ["C/old.md", "y"]);
+            assert!(!a.join("C/old.md").exists());
+            assert_eq!(restorations(a), 1, "phase {phase}");
+        }
+    }
+    /// 0.5.4 and older merged these catalogs without restoring the folder and
+    /// moved the note to the trash with it.
+    #[test]
+    fn the_next_merge_brings_back_a_note_an_older_version_moved_to_the_trash() {
+        let roots = renamed_folder_and_deleted_parent("C/new.md");
+        let [a, b, _] = roots.each_ref().map(|root| root.path());
+        let manager = CrdtManager::new();
+        let planned = catalog::load(a)
+            .unwrap()
+            .merged(&catalog::load(b).unwrap())
+            .unwrap();
+        let before = structural::load_paths(a).unwrap().paths;
+        let directory = a.join(PENDING).join(catalog::random_id());
+        let mut items = Vec::new();
+        for (id, entry) in planned.resolve().unwrap() {
+            if !entry.deleted() {
+                continue;
+            }
+            let old = before[&id].clone();
+            if !entry.is_dir {
+                manager.get_or_create_doc(a, &old).unwrap();
+                let state =
+                    CrdtManager::read_state_file(a, &CrdtManager::state_relative_path(&old))
+                        .unwrap()
+                        .unwrap();
+                storage::write_validated(&saved_state(&directory, &id), &state, |_| true).unwrap();
+            }
+            items.push(Item {
+                id,
+                old,
+                new: None,
+                is_dir: entry.is_dir,
+                location: entry.location,
+                restore_from: None,
+            });
+        }
+        let intent = Intent {
+            version: 1,
+            created_ms: 1,
+            device: "a".into(),
+            catalog: planned,
+            before,
+            items,
+        };
+        storage::write_validated(
+            &directory.join("intent.json"),
+            &serde_json::to_vec(&intent).unwrap(),
+            |bytes| parse(bytes).is_ok(),
+        )
+        .unwrap();
+        recover_all(a, &manager).unwrap();
+        assert!(!a.join("C/new.md").exists());
+        assert!(paths(a, false).contains(&"C/new.md".into()));
+        assert!(list_trash(a)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.path != "C/new.md"));
+
+        merge(a, &manager, &catalog::load(b).unwrap(), "a").unwrap();
+        assert_eq!(vault::read_note(a, "C/new.md").unwrap(), "made meanwhile");
+        assert!(!a.join("C/old.md").exists());
+        assert_eq!(paths(a, false), ["C", "C/new.md"]);
     }
     #[test]
     #[ignore = "Isolated child process for structural abrupt-exit regression"]
