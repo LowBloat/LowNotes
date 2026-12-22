@@ -242,9 +242,12 @@ a computer, macOS and Linux at run time, including the content policy on their o
 
 - Fixed: restoring from folders that two devices moved into each other never ended and kept the vault
   locked (`restore` in `structure.go`, seed 1718, `TestRestoringFromFoldersMovedIntoEachOther`).
-- **Open:** with seed 1609 (`LOWNOTES_FUZZ_FROM=1609 go test -count=1 -run 'Converge.*/1609$'`), about one
-  run in three ends with a live note that has no file on one device. No text was lost from the devices
-  together. It was there before the pictures were ported; the cause is not known yet.
+- Fixed: a live note without a file (seed 1609). A conflict copy made in a folder that was deleted once
+  and restored got two identities: one derived from its name, which counted as deleted from the start,
+  and the real one. When the folder moved, the first came to life empty and took the name, so the real
+  copy was shown with "(path conflict ...)". No text was lost (`seedGenerated` in `catalog.go`,
+  `TestACopyInARestoredFolderHasOneIdentity`). v0.5 derives the same identity (`seed_generated`), so a
+  device with it can still send an empty one.
 
 ## Not done, incomplete or different from the Rust app
 

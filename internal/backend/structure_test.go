@@ -616,6 +616,36 @@ func TestNotesOutliveTheFolderTheyLeft(t *testing.T) {
 	}
 }
 
+func TestACopyInARestoredFolderHasOneIdentity(t *testing.T) {
+	t.Parallel()
+	a, b := newReplica(t, "a"), newReplica(t, "b")
+	a.create("x/z/n.md", "text\n")
+	a.delete("x")
+	a.restore()
+	settle(t, a, b)
+	a.edit("x/z/n.md", "text of a\n")
+	b.edit("x/z/n.md", "text of b\n")
+	settle(t, a, b)
+	a.rename("x/z", "C") // out of the folder that was deleted once
+	settle(t, a, b)
+	for _, r := range []*replica{a, b} {
+		for _, e := range must(r.vault.files.entries()) {
+			if !e.deleted() && !r.vault.files.exists(e.path) {
+				t.Errorf("%s lacks %s", r.device, e.path)
+			}
+		}
+		copies := 0
+		for path, text := range r.tree() {
+			if strings.HasPrefix(path, "C/n (conflict ") && strings.HasPrefix(text, "text of ") && !strings.Contains(path, "path conflict") {
+				copies++
+			}
+		}
+		if copies != 1 {
+			t.Errorf("%s has %q", r.device, r.tree())
+		}
+	}
+}
+
 func TestRestoringFromFoldersMovedIntoEachOther(t *testing.T) {
 	t.Parallel()
 	a, b := newReplica(t, "a"), newReplica(t, "b")

@@ -560,11 +560,22 @@ func (c *catalog) seedGenerated(path string) error {
 	if err != nil {
 		return err
 	}
-	if previous, ok := entries[id]; ok && previous != generated {
-		return errors.New("generated identity was reused")
+	if previous, ok := entries[id]; ok {
+		if previous != generated {
+			return errors.New("generated identity was reused")
+		}
+		return nil // an earlier copy, renamed or deleted since
 	}
 	c.Seeds[id] = generated
-	return c.validate()
+	if resolved, err = c.resolve(); err != nil {
+		return err
+	}
+	if resolved[id].deleted() {
+		// In a folder that was deleted once and restored, which did not name this
+		// copy. It would come to life without a file when the folder moves.
+		delete(c.Seeds, id)
+	}
+	return nil
 }
 
 func splitPath(path string) (folder, name string) {
