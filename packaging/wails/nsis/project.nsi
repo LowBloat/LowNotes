@@ -115,5 +115,11 @@ Section "uninstall"
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
 
+    # What "Open with LowNotes" adds when it is on (internal/backend/openwith_windows.go).
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\LowNotes"
+    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\LowNotes"
+    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.md\shell\LowNotes"
+    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.markdown\shell\LowNotes"
+
     !insertmacro wails.deleteUninstaller
 SectionEnd

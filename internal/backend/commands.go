@@ -28,6 +28,7 @@ type Host interface {
 	// PickSave asks where to save a file; label names the only type offered.
 	PickSave(name, label, extension string) (string, error)
 	OpenURL(url string) error
+	SetTrayLabels(open, quit string)
 	Quit()
 	Relaunch()
 }
@@ -41,6 +42,8 @@ type App struct {
 	vaults   map[string]*openVault // by folder
 
 	exports exportTargets
+
+	requested atomic.Pointer[string] // see Launched
 
 	web      *http.Client // for the assistant; nil is the default one
 	searches atomic.Uint32
@@ -292,7 +295,6 @@ func init() {
 			a.host.WindowPainted(args.Background)
 			return nil, nil
 		}),
-		"set_tray_language": ok,
 		"dialog_pick_folder": cmd(func(a *App, args struct{ Title string }) (any, error) {
 			path, err := a.host.PickFolder(args.Title)
 			if err != nil || path == "" {
@@ -657,11 +659,8 @@ func init() {
 		}),
 
 		// Stubs: not ported in this experiment.
-		"take_open_request":      value(nil),
-		"context_menu_supported": value(false),
-		"save_context_menu":      ok,
-		"save_mcp_settings":      ok,
-		"mcp_regenerate_token":   ok,
+		"save_mcp_settings":    ok,
+		"mcp_regenerate_token": ok,
 		"mcp_status": value(map[string]any{
 			"running": false, "requests": 0, "bridge_path": nil, "bridge_path_temporary": false,
 		}),
@@ -699,6 +698,7 @@ func init() {
 		}),
 	}
 	maps.Copy(commands, assistantCommands)
+	maps.Copy(commands, shellCommands)
 }
 
 func vaultName(path, name string) string {

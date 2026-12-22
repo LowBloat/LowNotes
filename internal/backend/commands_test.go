@@ -12,6 +12,7 @@ import (
 )
 
 type fakeHost struct {
+	tray   string
 	events []string
 	saveIn string // where PickSave saves; empty cancels
 }
@@ -28,9 +29,10 @@ func (h *fakeHost) PickSave(name, _, _ string) (string, error) {
 	}
 	return filepath.Join(h.saveIn, name), nil
 }
-func (h *fakeHost) OpenURL(string) error { return nil }
-func (h *fakeHost) Quit()                {}
-func (h *fakeHost) Relaunch()            {}
+func (h *fakeHost) OpenURL(string) error            { return nil }
+func (h *fakeHost) Quit()                           {}
+func (h *fakeHost) SetTrayLabels(open, quit string) { h.tray = open + "|" + quit }
+func (h *fakeHost) Relaunch()                       {}
 
 func call(t *testing.T, app *App, name string, args any) any {
 	t.Helper()

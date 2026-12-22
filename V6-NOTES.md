@@ -287,10 +287,22 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Tests: `assistant_test.go` with a simulated provider and simulated search services, and `gui-ai.ts` in the spikes
   folder in the real window. DuckDuckGo was tried for real. Not tried: a real model, and the other six services.
 
+## Tray, second launch and "Open with" (2026-12-22)
+
+- `main.go`: tray icon with "Open" and "Quit" in the language of the interface, closing to the tray, and one
+  LowNotes for each settings folder. A second launch hands over its folder or note and leaves before it touches a
+  setting; a relaunch waits for the process it replaces (`LOWNOTES_AFTER`).
+- `openwith.go`: port of `context_menu.rs`. The Explorer keys and the Linux desktop entry are the ones of v0.5, so
+  the last one of the two that turns the preference on is what "Open with LowNotes" starts, and turning it off in
+  one removes it for both.
+- The window appears after 5 seconds even when the page does not load, as in v0.5.
+- Tests: `openwith_test.go`, `openwith_windows_test.go` (a registry key of its own) and `gui-tray.ts` in the spikes
+  folder. Not tried: the entry clicked in Explorer, Linux and macOS.
+
 ## Not done, incomplete or different from the Rust app
 
 - Out of scope per the spec (stubbed): MCP, updater,
-  "Open with", tray (`close_to_tray` is saved but closing always quits), single-instance, macOS menu bar.
+  macOS menu bar.
 - The updater is not ported: two e2e tests about it are marked `fixme`.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.
