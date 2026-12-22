@@ -31,8 +31,22 @@ type Host interface {
 	PickSave(name, label, extension string) (string, error)
 	OpenURL(url string) error
 	SetTrayLabels(open, quit string)
+	// SetMenuBar shows the menus on macOS. The chosen entry goes to the page as the
+	// event "app:menu", with its ID.
+	SetMenuBar(menus []MenuEntry)
 	Quit()
 	Relaunch()
+}
+
+// MenuEntry is an entry of the menu bar, or a menu with entries.
+type MenuEntry struct {
+	ID       string      `json:"id"`
+	Label    string      `json:"label"`
+	Role     string      `json:"role"` // of a standard entry, which macOS runs
+	Shortcut string      `json:"shortcut"`
+	Disabled bool        `json:"disabled"`
+	Checked  *bool       `json:"checked"` // nil when it has no mark
+	Entries  []MenuEntry `json:"entries"`
 }
 
 type App struct {
@@ -327,6 +341,10 @@ var commands map[string]handler
 func init() {
 	commands = map[string]handler{
 		// Window and shell.
+		"set_menu_bar": cmd(func(a *App, args struct{ Menus []MenuEntry }) (any, error) {
+			a.host.SetMenuBar(args.Menus)
+			return nil, nil
+		}),
 		"window_painted": cmd(func(a *App, args struct{ Background string }) (any, error) {
 			a.host.WindowPainted(args.Background)
 			return nil, nil

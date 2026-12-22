@@ -31,6 +31,7 @@ func (h *fakeHost) PickSave(name, _, _ string) (string, error) {
 }
 func (h *fakeHost) OpenURL(string) error            { return nil }
 func (h *fakeHost) Quit()                           {}
+func (h *fakeHost) SetMenuBar([]MenuEntry)          {}
 func (h *fakeHost) SetTrayLabels(open, quit string) { h.tray = open + "|" + quit }
 func (h *fakeHost) Relaunch()                       {}
 

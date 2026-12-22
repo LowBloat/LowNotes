@@ -376,6 +376,20 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Tests: `diagnostics_test.go` (one crashes a process of its own) and `gui-log.ts` in the spikes folder: notes, keys,
   prompts and searches do not appear, in detail either. Not tried: Linux and macOS.
 
+## Menu bar and window of macOS (2026-12-22)
+
+- `src/lib/native/menu.ts` stands for `@tauri-apps/api/menu`: the entries go to the backend as data (`set_menu_bar`)
+  and the chosen one comes back as the event `app:menu`. `menubar.go` makes the native menus; `app-menu.ts` is unchanged.
+- The page sends the menus for each note that is opened. Only what changed is written to the native entries, as
+  making them again would close a menu that is open and leak entries in Wails; they are made again for a new language.
+- Wails changes the mark of an entry when it is chosen; `restoreMark` leaves that to the page.
+- An entry chosen while the window is closed to the tray brings the window back, which v0.5 did not do.
+- The window has the native buttons over the title bar of the page (`windowOptions`), as `tauri.macos.conf.json` had.
+- As in v0.5: the entries of macOS itself (Hide, Minimize...) are in English, and Command+H replaces text instead of
+  hiding LowNotes while a note is open.
+- Tests: `menubar_test.go` and `mac-menu.pw.ts`; it builds for arm64 and amd64 with the `purego` tag. **It never ran on a
+  Mac.**
+
 ## Not done, incomplete or different from the Rust app
 
 - **Windows Defender blocks the published `lownotes-mcp.exe`** (2026-12-22, `Trojan:Win32/Bearfoos.A!ml`, a verdict of
@@ -383,7 +397,6 @@ a computer, macOS and Linux at run time, including the content policy on their o
   is not blocked, `go mod verify` passes and its only dependencies are go-winio, wincred, go-keyring and x/sys, so a
   false positive is likely, not proven. While it lasts, `wails3 task release` fails here. Nothing was excluded from
   the scan. Before publishing: sign the programs and send the file to Microsoft for analysis.
-- Out of scope per the spec (stubbed): macOS menu bar.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.
 - The link graph (`links.go`) uses a light scanner, not the parser of `references.go`, and Markdown

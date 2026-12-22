@@ -59,6 +59,8 @@ type host struct {
 	tray                 *application.Menu
 	openEntry, quitEntry *application.MenuItem
 	quitting             atomic.Bool
+
+	bar menuBar
 }
 
 func (h *host) Emit(name string, data any) { h.app.Event.Emit(name, data) }
@@ -206,6 +208,26 @@ func content(bridge *Bridge) http.Handler {
 	})
 }
 
+// windowOptions are of a window that is maximized, and hidden until the themed page
+// asks to be shown. The page draws the whole frame, except on macOS, which keeps its
+// buttons over the title bar of the page.
+func windowOptions(system string) application.WebviewWindowOptions {
+	return application.WebviewWindowOptions{
+		Name:             "main",
+		Title:            "LowNotes",
+		Width:            1100,
+		Height:           750,
+		MinWidth:         640,
+		MinHeight:        480,
+		Frameless:        system != "darwin",
+		Mac:              application.MacWindow{TitleBar: application.MacTitleBarHidden},
+		Hidden:           true,
+		StartState:       application.WindowStateMaximised,
+		BackgroundColour: application.NewRGB(250, 250, 250),
+		URL:              "/",
+	}
+}
+
 func main() {
 	waitForPrevious()
 	allowForeground()
@@ -248,20 +270,7 @@ func main() {
 	slog.Info("LowNotes started", "version", backend.Version, "system", runtime.GOOS+"/"+runtime.GOARCH)
 	bridge.app = backend.New(h)
 
-	// Frameless, maximized and hidden until the themed page asks to be shown.
-	h.window = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:             "main",
-		Title:            "LowNotes",
-		Width:            1100,
-		Height:           750,
-		MinWidth:         640,
-		MinHeight:        480,
-		Frameless:        true,
-		Hidden:           true,
-		StartState:       application.WindowStateMaximised,
-		BackgroundColour: application.NewRGB(250, 250, 250),
-		URL:              "/",
-	})
+	h.window = app.Window.NewWithOptions(windowOptions(runtime.GOOS))
 
 	h.window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		if !h.quitting.Load() && bridge.app.ClosesToTray() {
