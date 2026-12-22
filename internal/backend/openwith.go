@@ -50,9 +50,9 @@ func (a *App) ClosesToTray() bool {
 	return a.settings.CloseToTray
 }
 
-// launcher is the program that the entries start: the AppImage file rather than
-// its temporary mount.
-func launcher() (string, error) {
+// Launcher is the program that starts LowNotes: the AppImage file rather than its
+// temporary mount.
+func Launcher() (string, error) {
 	if image := os.Getenv("APPIMAGE"); runtime.GOOS == "linux" && image != "" {
 		if info, err := os.Stat(image); err == nil && info.Mode().IsRegular() {
 			return image, nil
@@ -67,7 +67,7 @@ func setMenuEntries(enabled bool, language string) error {
 	if !enabled {
 		return removeMenuEntries()
 	}
-	program, err := launcher()
+	program, err := Launcher()
 	if err != nil {
 		return err
 	}

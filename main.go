@@ -22,6 +22,7 @@ import (
 
 	"lownotes/internal/backend"
 	"lownotes/internal/p2p"
+	"lownotes/internal/updates"
 )
 
 //go:embed all:build
@@ -132,7 +133,7 @@ func (h *host) OpenURL(url string) error { return h.app.Browser.OpenURL(url) }
 func (h *host) Quit() { h.app.Quit() }
 
 func (h *host) Relaunch() {
-	if exe, err := os.Executable(); err == nil {
+	if exe, err := backend.Launcher(); err == nil {
 		next := exec.Command(exe, os.Args[1:]...)
 		next.Env = append(os.Environ(), afterVariable+"="+strconv.Itoa(os.Getpid()))
 		_ = next.Start()
@@ -267,6 +268,7 @@ func main() {
 	go bridge.app.StartNetwork(p2p.BindIroh)
 	go bridge.app.KeepRetention()
 	go bridge.app.StartMcp()
+	go updates.RemoveLeftovers()
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

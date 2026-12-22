@@ -50,6 +50,8 @@ type App struct {
 
 	mcp mcpService
 
+	updates foundUpdates
+
 	netMu   sync.Mutex // serializes network restarts; taken before mu
 	bind    p2p.BindFunc
 	network atomic.Pointer[p2p.Service]
@@ -665,11 +667,6 @@ func init() {
 			return f.cleanHistory(a.vaultPeers(v.id), args.Apply, nowMs())
 		}),
 
-		// Stubs: not ported in this experiment.
-		"get_update_policy": value(map[string]any{
-			"channel": "portable", "can_install": false, "updater_target": nil,
-		}),
-		"check_external_update": value(nil),
 		// P2P.
 		"network_get_pair_info": cmd(func(a *App, _ struct{}) (any, error) { return a.waitPairInfo(), nil }),
 		"network_broadcast_awareness": cmd(func(a *App, args struct {
@@ -702,6 +699,7 @@ func init() {
 	maps.Copy(commands, assistantCommands)
 	maps.Copy(commands, shellCommands)
 	maps.Copy(commands, mcpCommands)
+	maps.Copy(commands, updateCommands)
 }
 
 func vaultName(path, name string) string {

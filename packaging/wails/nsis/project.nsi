@@ -50,6 +50,17 @@ VIAddVersionKey "ProductName"     "${INFO_PRODUCTNAME}"
 ManifestDPIAware true
 
 !include "MUI.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
+
+# /UPDATE: LowNotes started this installer and is about to end (internal/updates).
+# It asks nothing, shows the progress and opens the new version.
+Var Updating
+
+!macro page NAME
+    !define MUI_PAGE_CUSTOMFUNCTION_PRE skipWhenUpdating
+    !insertmacro MUI_PAGE_${NAME}
+!macroend
 
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
@@ -57,11 +68,11 @@ ManifestDPIAware true
 !define MUI_FINISHPAGE_NOAUTOCLOSE # Wait on the INSTFILES page so the user can take a look into the details of the installation steps
 !define MUI_ABORTWARNING # This will warn the user if they exit from the installer.
 
-!insertmacro MUI_PAGE_WELCOME # Welcome to the installer page.
+!insertmacro page WELCOME # Welcome to the installer page.
 # !insertmacro MUI_PAGE_LICENSE "resources\eula.txt" # Adds a EULA page to the installer
-!insertmacro MUI_PAGE_DIRECTORY # In which folder install page.
+!insertmacro page DIRECTORY # In which folder install page.
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
-!insertmacro MUI_PAGE_FINISH # Finished installation page.
+!insertmacro page FINISH # Finished installation page.
 
 !insertmacro MUI_UNPAGE_INSTFILES # Uninstalling page
 
@@ -82,20 +93,89 @@ ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+   StrCpy $Updating 0
+   ${GetParameters} $0
+   ClearErrors
+   ${GetOptions} $0 "/UPDATE" $1
+   ${IfNot} ${Errors}
+       StrCpy $Updating 1
+   ${EndIf}
+FunctionEnd
+
+Function skipWhenUpdating
+    ${If} $Updating == 1
+        Abort
+    ${EndIf}
+FunctionEnd
+
+Function openLowNotes
+    ${If} $Updating == 1
+    ${AndIf} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        Exec '"$INSTDIR\${PRODUCT_EXECUTABLE}"'
+    ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+    Call openLowNotes
+FunctionEnd
+
+# Nothing was replaced yet: the previous version opens again.
+Function .onInstFailed
+    Call openLowNotes
+FunctionEnd
+
+# A program cannot be written while it runs.
+Function waitForLowNotes
+    StrCpy $0 0
+    ${Do}
+        ${IfNot} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
+            ${Break}
+        ${EndIf}
+        ClearErrors
+        FileOpen $1 "$INSTDIR\${PRODUCT_EXECUTABLE}" a
+        ${IfNot} ${Errors}
+            FileClose $1
+            ${Break}
+        ${EndIf}
+        IntOp $0 $0 + 1
+        ${If} $0 > 120
+            StrCpy $0 0
+            MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "LowNotes is still open. Close it, also in the tray, and try again." /SD IDCANCEL IDRETRY again
+            Abort
+            again:
+        ${EndIf}
+        Sleep 250
+    ${Loop}
 FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
 
-    !insertmacro wails.webview2runtime
+    ${If} $Updating == 1
+        SetAutoClose true
+    ${Else}
+        !insertmacro wails.webview2runtime
+    ${EndIf}
+    Call waitForLowNotes
 
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
-    File "/oname=lownotes-mcp.exe" "${ARG_MCP_BRIDGE_BINARY}" # what AI apps start, beside the app
 
-    CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
-    CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    # What AI apps start, beside the app. One of them may be running it: a program in
+    # use can be renamed, but not written.
+    Delete "$INSTDIR\lownotes-mcp.old"
+    ClearErrors
+    Delete "$INSTDIR\lownotes-mcp.exe"
+    ${If} ${Errors}
+        Rename "$INSTDIR\lownotes-mcp.exe" "$INSTDIR\lownotes-mcp.old"
+    ${EndIf}
+    File "/oname=lownotes-mcp.exe" "${ARG_MCP_BRIDGE_BINARY}"
+
+    ${If} $Updating == 0 # the user may have deleted them
+        CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ${EndIf}
 
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols

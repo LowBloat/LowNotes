@@ -150,6 +150,7 @@ export async function openVault(page: Page, options: {
       case 'links_get': return [];
       case 'retry_credentials': settings.credential_error = ''; return settings;
       case 'get_update_policy': return { channel: 'windows', can_install: true, updater_target: null };
+      case 'update_check': return options.update ? { id: 1, ...options.update } : null;
       case 'bench_config': throw 'bench disabled';
       case 'export_choose_destination': return 'export-token';
       case 'open_url': openedUrls.push(args.url); return null;

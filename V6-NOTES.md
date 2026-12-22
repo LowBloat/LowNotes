@@ -316,11 +316,32 @@ a computer, macOS and Linux at run time, including the content policy on their o
 - Tests: `mcp_test.go`, `link_windows_test.go`, and `gui-mcp.ts` in the spikes folder. Not tried: a real AI app,
   Linux and macOS.
 
+## Updater (2026-12-22)
+
+- `internal/updates`: the same `latest.json`, key, signatures and rules by kind of installation as v0.5.
+  `internal/backend/updates.go`: the commands. The package is verified after the download and again before installing.
+- **A build looks for updates only when it is made to be published**, or it would replace itself by a published v0.5:
+  `-ldflags "-X lownotes/internal/updates.Feed=https://github.com/LowBloat/LowNotes/releases/latest/download/latest.json"`.
+  The .deb, .rpm and AppImage builds also need `-X lownotes/internal/updates.Package=deb` (or `rpm`, `appimage`).
+  No script or workflow passes these yet.
+- Different from v0.5: a signature without a version, or with another one, is refused, so releases must be signed with
+  `tauri signer sign --app-version`; .deb and .rpm are installed only through `pkexec`, and LowNotes never asks for
+  the password itself; on macOS an application folder that the user cannot write is not updated, as there is no
+  request for an administrator.
+- Windows: `project.nsi` takes `/UPDATE`: it asks nothing, waits up to 30 s for LowNotes to end, replaces it in the same
+  folder, also when an AI app is running `lownotes-mcp.exe`, and opens the new version. The installer stays in the
+  temporary folder until the next start.
+- **Open: from v0.5 to v6.** Tauri installs in `%LOCALAPPDATA%\LowNotes` with its own uninstall entry, and this installer
+  in `%LOCALAPPDATA%\Programs\LowNotes`, so updating v0.5 to v6 would leave both.
+- The progress in the dialog now moves: v0.5 reads the size from a property that Tauri's `Update` does not have.
+- Tests: `updates_test.go` in both packages, two e2e tests, and `gui-update.ts` in the spikes folder: a test build with
+  its own name, key and local server updated itself from 0.5.4 to 9.9.9, 4.8 s from the click to the new window,
+  with a package signed by Tauri's tool. Not tried: the published `latest.json`, Linux and macOS, where only the
+  replacement of files was tested, on Windows.
+
 ## Not done, incomplete or different from the Rust app
 
-- Out of scope per the spec (stubbed): updater,
-  macOS menu bar.
-- The updater is not ported: two e2e tests about it are marked `fixme`.
+- Out of scope per the spec (stubbed): macOS menu bar.
 - `bun run version:check` / `version:bump` still point at `src-tauri/` files and fail; versions here
   are in `package.json` and `packaging/wails/info.json` / `nsis/wails_tools.nsh`.
 - The link graph (`links.go`) uses a light scanner, not the parser of `references.go`, and Markdown
