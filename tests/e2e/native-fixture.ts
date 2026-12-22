@@ -147,6 +147,7 @@ export async function openVault(page: Page, options: {
       case 'chat_history_save': history = args.history; return null;
       case 'take_recovery_notices': { const result = notices; notices = []; return result; }
       case 'links_get': return [];
+      case 'export_choose_destination': return 'fixture-export-token';
       case 'retry_credentials': settings.credential_error = ''; return settings;
       case 'get_update_policy': return { channel: 'windows', can_install: true, updater_target: null };
       case 'plugin:updater|check': return options.update

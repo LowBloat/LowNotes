@@ -6,6 +6,10 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 
 ## [Unreleased]
 
+### Fixed
+- **Mermaid diagrams are no longer cropped when the system has animations turned off.** Blocks were measured before they reached their place, so the preview and the Word and PDF exports cut the diagram.
+- **Export errors can be read.** When a Word or PDF export fails, for example because an image is missing, the reason opens in a dialog instead of a box hidden behind the editor bar.
+
 ## [0.5.4] - 2026-11-27
 
 ### Changed
