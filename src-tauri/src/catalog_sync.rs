@@ -559,10 +559,20 @@ fn finish(
         .filter(|entry| !entry.deleted())
         .map(|entry| entry.path.as_str())
         .collect();
+    let ignoring_case: BTreeMap<_, _> = active_names
+        .iter()
+        .map(|path| (path.to_lowercase(), *path))
+        .collect();
     for item in &intent.items {
         if item.restore_from.is_none() && !active_names.contains(item.old.as_str()) {
             let old = vault::safe_join(root, &item.old)?;
-            if old.exists() {
+            // The old name can still find a live item whose name differs only
+            // in case. That item was not recreated.
+            let live = match ignoring_case.get(&item.old.to_lowercase()) {
+                Some(path) => storage::same_item(&old, &vault::safe_join(root, path)?)?,
+                None => false,
+            };
+            if old.exists() && !live {
                 preserve_recreated_source(root, directory, &item.id, &old)?;
             }
         }
@@ -1687,6 +1697,99 @@ mod tests {
             "external recreation"
         );
         assert!(has_restorable(root.path()).unwrap());
+    }
+    fn names_in(directory: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != ".lownotes")
+            .collect();
+        names.sort();
+        names
+    }
+    #[test]
+    fn a_received_case_only_rename_keeps_the_note_and_recovers_after_every_phase() {
+        // Phase 7 is never reached: that round is not interrupted.
+        for phase in 0..=7 {
+            let a = tempfile::tempdir().unwrap();
+            let b = tempfile::tempdir().unwrap();
+            let manager = CrdtManager::new();
+            for root in [a.path(), b.path()] {
+                fs::create_dir_all(root.join("Folder")).unwrap();
+                fs::write(root.join("Folder/Inside.md"), "inside\n").unwrap();
+                fs::write(root.join("Folder/asset.bin"), [0, 1, 255]).unwrap();
+                fs::write(root.join("Note.md"), "note\n").unwrap();
+            }
+            let snapshot = prepare(a.path(), &manager, "a").unwrap();
+            merge(b.path(), &manager, &snapshot, "b").unwrap();
+            for (old, new) in [
+                ("Note.md", "note.md"),
+                ("Folder/Inside.md", "Folder/inside.md"),
+                ("Folder", "folder"),
+            ] {
+                structural::rename(a.path(), old, new, &manager, "a").unwrap();
+            }
+            let renamed = catalog::load(a.path()).unwrap();
+            let interrupted = merge_with_hook(b.path(), &manager, &renamed, "b", |step| {
+                if step == phase {
+                    bail!("injected failure")
+                }
+                Ok(())
+            });
+            assert_eq!(interrupted.is_err(), phase < 7, "phase {phase}");
+            recover_all(b.path(), &CrdtManager::new()).unwrap();
+            // Another round finds nothing left to do.
+            assert_eq!(merge(b.path(), &manager, &renamed, "b").unwrap(), 0);
+            assert_eq!(names_in(b.path()), ["folder", "note.md"], "phase {phase}");
+            assert_eq!(
+                names_in(&b.path().join("folder")),
+                ["asset.bin", "inside.md"]
+            );
+            assert_eq!(vault::read_note(b.path(), "note.md").unwrap(), "note\n");
+            let paths = |root| structural::load_paths(root).unwrap().paths;
+            assert_eq!(paths(a.path()), paths(b.path()));
+        }
+    }
+    #[test]
+    fn a_file_recreated_during_a_case_only_rename_is_preserved() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = CrdtManager::new();
+        fs::write(root.path().join("Note.md"), "original").unwrap();
+        let mut catalog = prepare(root.path(), &manager, "local").unwrap();
+        let id = catalog.resolve().unwrap().into_keys().next().unwrap();
+        catalog
+            .push(
+                "remote",
+                Change::Move {
+                    id,
+                    location: Location {
+                        parent: None,
+                        name: "note.md".into(),
+                    },
+                },
+            )
+            .unwrap();
+        merge_with_hook(root.path(), &manager, &catalog, "local", |phase| {
+            if phase == 1 {
+                bail!("interrupted")
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        fs::write(root.path().join("Note.md"), "recreated").unwrap();
+        recover_all(root.path(), &CrdtManager::new()).unwrap();
+        let names = names_in(root.path());
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names[0].starts_with("Note (recreated conflict "));
+        assert_eq!(
+            fs::read_to_string(root.path().join(&names[0])).unwrap(),
+            "recreated"
+        );
+        assert_eq!(names[1], "note.md");
+        assert_eq!(
+            vault::read_note(root.path(), "note.md").unwrap(),
+            "original"
+        );
     }
     #[test]
     #[ignore = "Isolated child process for structural abrupt-exit regression"]

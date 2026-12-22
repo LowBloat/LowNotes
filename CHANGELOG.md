@@ -6,6 +6,9 @@ Releases up to 0.3.5 are described on the [GitHub releases page](https://github.
 
 ## [Unreleased]
 
+### Fixed
+- **Renames that only change upper and lower case.** On Windows and macOS, a paired device that received such a rename moved the note away as a "recreated conflict" copy and stopped syncing. If the app closed during the same kind of rename, the vault could not finish its recovery.
+
 ## [0.5.4] - 2026-11-27
 
 ### Changed

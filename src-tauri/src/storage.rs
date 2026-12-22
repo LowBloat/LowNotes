@@ -87,6 +87,12 @@ pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::R
     retry_transient(|| fs::rename(from, to))
 }
 
+/// Whether two names lead to one item, as names that differ only in case do on
+/// Windows and macOS.
+pub(crate) fn same_item(a: &Path, b: &Path) -> std::io::Result<bool> {
+    Ok(a.exists() && b.exists() && fs::canonicalize(a)? == fs::canonicalize(b)?)
+}
+
 pub(crate) fn remove_file(path: &Path) -> anyhow::Result<()> {
     match retry_transient(|| fs::remove_file(path)) {
         Ok(()) => {

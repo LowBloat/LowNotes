@@ -249,7 +249,10 @@ fn finish(
     .map(|bytes| serde_json::from_slice(&bytes))
     .transpose()?
     .unwrap_or_default();
-    if source.exists() {
+    // After a rename that only changes the case, the old name still finds the
+    // item already moved to its destination.
+    let placed = progress.staged && !staged.exists() && storage::same_item(&source, &destination)?;
+    if source.exists() && !placed {
         if staged.exists() || progress.staged {
             crate::catalog_sync::preserve_recreated_source(
                 root,
@@ -447,7 +450,7 @@ fn rename_with_hook(
     if is_dir && destination.starts_with(&source) {
         bail!("errors.pathEscape");
     }
-    if destination.exists() && fs::canonicalize(&source)? != fs::canonicalize(&destination)? {
+    if destination.exists() && !storage::same_item(&source, &destination)? {
         bail!("errors.targetExists");
     }
     let mut note_paths = Vec::new();
@@ -740,6 +743,36 @@ mod tests {
                 .path()
                 .join(CrdtManager::state_relative_path("folder/sub/note.md"))
                 .exists());
+        }
+    }
+
+    #[test]
+    fn case_only_renames_recover_after_every_interrupted_phase() {
+        for phase in 0..=4 {
+            for (old, new) in [("Folder", "folder"), ("Folder/Note.md", "Folder/note.md")] {
+                let root = tempfile::tempdir().unwrap();
+                fs::create_dir_all(root.path().join("Folder")).unwrap();
+                fs::write(root.path().join("Folder/Note.md"), "original").unwrap();
+                let manager = CrdtManager::new();
+                rename_with_hook(root.path(), old, new, &manager, "local", |step| {
+                    if step == phase {
+                        bail!("interrupted");
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+                recover_all(root.path(), &CrdtManager::new()).unwrap();
+                let mut paths: Vec<_> = vault::list_vault_items(root.path())
+                    .unwrap()
+                    .into_iter()
+                    .map(|item| item.path)
+                    .collect();
+                paths.sort();
+                let note = moved_path("Folder/Note.md", old, new).unwrap();
+                let folder = note.split('/').next().unwrap();
+                assert_eq!(paths, [folder, &note], "phase {phase}");
+                assert_eq!(vault::read_note(root.path(), &note).unwrap(), "original");
+            }
         }
     }
 
