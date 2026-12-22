@@ -10,7 +10,6 @@ on:
       - "package.json"
       - "bun.lock"
       - "scripts/**"
-      - "svelte.config.js"
       - "vite.config.js"
       - ".github/workflows/bundle.yml"
   push:

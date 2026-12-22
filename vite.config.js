@@ -1,5 +1,7 @@
 import { defineConfig } from "vite";
+import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import process from "node:process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -52,9 +54,21 @@ function excalidrawAssets() {
   };
 }
 
+// Tauri doesn't have a Node.js server to do proper SSR
+// so we use adapter-static with a fallback to index.html to put the site in SPA mode
+// See: https://svelte.dev/docs/kit/single-page-apps
+// See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
+/** @type {import("@sveltejs/kit/vite").Config} */
+const svelteKitConfig = {
+  preprocess: vitePreprocess(),
+  adapter: adapter({ fallback: "index.html" }),
+  // SvelteKit 3 no longer defines $lib itself.
+  alias: { $lib: "src/lib" },
+};
+
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [tailwindcss(), sveltekit(), excalidrawAssets(), excalidrawLocalFallback()],
+  plugins: [tailwindcss(), sveltekit(svelteKitConfig), excalidrawAssets(), excalidrawLocalFallback()],
   optimizeDeps: { rolldownOptions: { plugins: [excalidrawLocalFallback()] } },
   // Only the version is needed at runtime; importing package.json would ship
   // the whole dependency list in the bundle.
