@@ -165,6 +165,10 @@ func (f *files) keepVersion(path string, previous []byte, replacement string, fo
 		}
 	}
 	now, hash := nowMs(), hashHex(previous)
+	// Two in the same millisecond keep their order.
+	if last.createdMs >= now && last.createdMs-now < 100 {
+		now = last.createdMs + 1
+	}
 	// A clock that was ahead must not stop new versions until it is reached.
 	recent := last.createdMs <= now && now-last.createdMs < uint64(versionInterval.Milliseconds())
 	if last.hash == hash || recent && !force {

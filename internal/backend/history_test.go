@@ -114,6 +114,21 @@ func TestVersionsOfAVaultWithoutCatalog(t *testing.T) {
 	equalTexts(t, a.texts(a.id("folder/n.md")), "from another program")
 }
 
+func TestVersionsOfTheSameMillisecondKeepTheirOrder(t *testing.T) {
+	t.Parallel()
+	a := newReplica(t, "a")
+	a.create("n.md", "0")
+	want := []string{}
+	a.do(func(f *files) error {
+		for i := range 9 {
+			must0(t, f.keepVersion("n.md", []byte{'0' + byte(i)}, "x", true))
+			want = append([]string{string('0' + rune(i))}, want...)
+		}
+		return nil
+	})
+	equalTexts(t, a.texts(a.id("n.md")), want...)
+}
+
 func TestStaleTextIsNotReplaced(t *testing.T) {
 	t.Parallel()
 	a := newReplica(t, "a")

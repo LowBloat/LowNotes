@@ -74,6 +74,9 @@ func (r *replica) write(path, text string) {
 	if err := os.WriteFile(target, []byte(text), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
+	// Linux gives the files of the same few milliseconds one time.
+	now := time.Now()
+	must0(r.t, os.Chtimes(target, now, now))
 }
 
 // tree has every file and folder of the vault; folders end in "/".
