@@ -8,6 +8,7 @@ test('on macOS the menus go to the menu bar and act on the page', async ({ page 
   const fixture = await openVault(page);
   try {
     const bar = (): Entry[] => fixture.calls.filter((call) => call.command === 'set_menu_bar').at(-1)?.args.menus ?? [];
+    const choose = (label: string) => fixture.emit('app:menu', entry(label)!.id as never);
     const entry = (label: string) => bar().flatMap((menu) => menu.entries ?? []).find((item) => item.label === label);
     await expect(page.locator('header.mac')).toBeVisible();
     await expect(page.getByRole('menubar')).toHaveCount(0);
@@ -19,9 +20,9 @@ test('on macOS the menus go to the menu bar and act on the page', async ({ page 
     expect(entry('Copy')).toEqual({ role: 'Copy', label: 'Copy' });
     expect(entry('Split')?.checked).toBe(true);
 
-    await fixture.emit('app:menu', entry('Preview')!.id);
+    await choose('Preview');
     await expect.poll(() => [entry('Preview')?.checked, entry('Split')?.checked]).toEqual([true, false]);
-    await fixture.emit('app:menu', entry('Settings')!.id);
+    await choose('Settings');
     await expect.poll(() => entry('New Note')?.disabled).toBe(true);
     expect(fixture.errors).toEqual([]);
   } finally { fixture.destroy(); }
